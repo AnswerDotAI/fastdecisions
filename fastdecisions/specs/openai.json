@@ -1,0 +1,42 @@
+{
+  "base_url": "https://api.openai.com",
+  "ops": [
+    {
+      "group": "decisions",
+      "name": "evaluate",
+      "path": "/v1/decisions",
+      "verb": "POST",
+      "summary": "Create a decision evaluation",
+      "body_params": [
+        "model",
+        "input",
+        "questions",
+        "prompt_cache_key",
+        "prompt_cache_options",
+        "safety_identifier"
+      ],
+      "request_content_type": "application/json",
+      "required_params": [
+        "model",
+        "input",
+        "questions"
+      ],
+      "param_types": {
+        "model": "str",
+        "questions": "list",
+        "prompt_cache_key": "str",
+        "prompt_cache_options": "dict",
+        "safety_identifier": "str"
+      },
+      "param_docs": {
+        "model": "Decision model identifier (e.g. 'gpt-6-luna').",
+        "input": "Shared evidence to evaluate: string or list of Decisions input items (message, function_call, function_call_output, custom_tool_call, custom_tool_call_output).",
+        "questions": "Ordered list of 1 to 400 predicate, choice, or score questions.",
+        "prompt_cache_key": "Optional key used to improve prompt cache hit rates across shared prefixes.",
+        "prompt_cache_options": "Optional caching configuration dict, e.g. {'mode': 'implicit'|'explicit', 'ttl': '30m'}.",
+        "safety_identifier": "Optional stable end-user identifier for safety monitoring."
+      },
+      "docs_url": "https://developers.openai.com/api/reference/resources/decisions/methods/create"
+    }
+  ]
+}

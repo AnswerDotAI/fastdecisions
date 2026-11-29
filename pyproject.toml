@@ -1,0 +1,51 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fastdecisions"
+dynamic = ["version"]
+description = "Unified async Python client for decision models (Jev, Gemini, OpenAI)"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{name = "Nathan Cooper", email = "nathanacooper@proton.me"}]
+keywords = ['nbdev']
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+]
+dependencies = ['fastcore>=2.2.46', 'fastspec>=0.2.12', 'fasttransport>=0.0.5', 'aidialog>=0.0.44', 'httpx2>=2.16.2', 'pillow']
+
+[project.optional-dependencies]
+dev = ['pycachy>=0.0.22']
+
+[project.urls]
+Repository = "https://github.com/AnswerDotAI/fastdecisions"
+Documentation = "https://AnswerDotAI.github.io/fastdecisions/"
+
+[project.entry-points.nbdev]
+fastdecisions = "fastdecisions._modidx:d"
+
+[project.entry-points.fastaudit_import_allow]
+fastdecisions = "fastdecisions"
+
+[tool.setuptools.dynamic]
+version = {attr = "fastdecisions.__version__"}
+
+[tool.setuptools.packages.find]
+include = ["fastdecisions*"]
+
+[tool.setuptools.package-data]
+fastdecisions = ["specs/*.json"]
+
+[tool.nbdev]
+to_meta = ["export"]
+allowed_metadata_keys = ['solveit']
+allowed_cell_metadata_keys = ['solveit_ai']
+custom_sidebar = false
+lib_path = "fastdecisions"
+
+[tool.chkstyle]
+skip_paths = ["_modidx.py"]
+ignore = ["undocumented-export", "exported-run"]
