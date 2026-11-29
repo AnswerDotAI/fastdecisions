@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.3
+
+### Bugs Squashed
+
+- fix floor of deps ([#2](https://github.com/AnswerDotAI/fastdecisions/issues/2))
+
+
 ## 0.0.2
 
 ### New Features
