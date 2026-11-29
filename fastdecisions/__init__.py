@@ -1,11 +1,16 @@
-"""Unified async Python client for decision models (Jev, Gemini, OpenAI)
+"""Unified async and sync Python client for decision models across TypeSafe Jev, Google Gemini, and OpenAI.
 
-`fastdecisions` provides a single Jev-style async interface for decision models across TypeSafe Jev (`jev-1.14.0`), Google Gemini (`gemini-decision-1`), and OpenAI (`gpt-6-luna`). Pass shared evidence—text, JSON, `aidialog.msg_parts.Msg` chat histories, or media—alongside batched `noul` (yes/no probability), `choice` (classification), `score` (rubric rating), or `box` (bounding box) questions, and swap providers with a single `model=` argument. Each provider adapter runs on `fastspec.OpenAPIClient` with offline bundled specs."""
+Pass shared evidence (text, JSON, `aidialog.msg_parts.Msg` histories, or media) alongside canonical `noul`, `choice`, `score`, or `box` questions via `adecide`, `decide`, or `Decider`, and swap providers with `model=`. Each adapter runs on `fastspec.OpenAPIClient` with offline bundled specs.
+"""
 
 __version__ = "0.0.2"
 
 from fasttransport.errors import APIError
 from .core import adecide, decide, Decider
-from .types import (noul, choice, score, box, jev, gem_dec, luna,
-    Decision, NoulAnswer, ChoiceAnswer, ScoreAnswer, BoxAnswer, RefusalAnswer)
+from .types import noul, choice, score, box, jev, gem_dec, luna
+from .types import Decision, NoulAnswer, ChoiceAnswer, ScoreAnswer, BoxAnswer, RefusalAnswer
 from .utils import Usage, Provider, providers, register_provider, ContextWindowExceededError
+
+__all__ = ['adecide', 'decide', 'Decider', 'noul', 'choice', 'score', 'box', 'jev', 'gem_dec', 'luna', 'Decision',
+    'NoulAnswer', 'ChoiceAnswer', 'ScoreAnswer', 'BoxAnswer', 'RefusalAnswer', 'Usage', 'Provider', 'providers',
+    'register_provider', 'APIError', 'ContextWindowExceededError']
