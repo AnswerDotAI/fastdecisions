@@ -3,7 +3,7 @@
 Pass shared evidence (text, JSON, `aidialog.msg_parts.Msg` histories, or media) alongside canonical `noul`, `choice`, `score`, or `box` questions via `adecide`, `decide`, or `Decider`, and swap providers with `model=`. Each adapter runs on `fastspec.OpenAPIClient` with offline bundled specs.
 """
 
-__version__ = "0.0.3"
+__version__ = "0.0.4"
 
 from fasttransport.errors import APIError
 from .core import adecide, decide, Decider
