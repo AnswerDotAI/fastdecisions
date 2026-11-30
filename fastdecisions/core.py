@@ -9,7 +9,7 @@ Provider routing accepts a bare model ID, a short alias, a `'provider/model'` pr
 
 __all__ = ['vendor_doms', 'resolve_provider', 'mk_client', 'adecide', 'decide', 'Decider']
 
-import asyncio, httpx2
+import httpx2
 from fastcore.utils import *
 from fastcore.meta import *
 from aidialog.msg_parts import Msg, Part
@@ -148,24 +148,9 @@ class Decider:
         max_concurrency:int=8, # Maximum in-flight requests (must be >= 1)
         return_exceptions:bool=False, # Return exceptions inline instead of cancelling and raising?
         **kwargs, # Per-batch overrides forwarded to `adecide`
-    ) -> list:
+    ) -> L:
         "Evaluate `self.questions` across `states` concurrently, preserving input order."
-        if max_concurrency < 1: raise ValueError('`max_concurrency` must be >= 1')
         items = [states] if isinstance(states, (str, bytes, dict, Msg, Part)) else listify(states)
-        sem, failed = asyncio.Semaphore(max_concurrency), False
-        async def _one(st):
-            nonlocal failed
-            async with sem:
-                if failed and not return_exceptions: raise asyncio.CancelledError
-                try: return await self(st, **kwargs)
-                except BaseException:
-                    failed = True
-                    raise
-        tasks = [asyncio.create_task(_one(st)) for st in items]
-        if return_exceptions: return await asyncio.gather(*tasks, return_exceptions=True)
-        try: return await asyncio.gather(*tasks)
-        except BaseException:
-            for t in tasks:
-                if not t.done(): t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            raise
+        fn = partial(self, **kwargs) if kwargs else self
+        return await parallel_async(fn, items, n_workers=max_concurrency,
+            cancel_on_error=not return_exceptions, return_exceptions=return_exceptions)
