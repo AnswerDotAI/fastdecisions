@@ -24,7 +24,7 @@ dev = ['pytest', 'pycachy>=0.0.22']
 Repository = "https://github.com/AnswerDotAI/fastdecisions"
 Documentation = "https://AnswerDotAI.github.io/fastdecisions/"
 
-[project.entry-points.nbdev]
+[project.entry-points.fastship]
 fastdecisions = "fastdecisions._modidx:d"
 
 [project.entry-points.pyskills]
