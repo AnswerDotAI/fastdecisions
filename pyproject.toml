@@ -4,7 +4,6 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fastdecisions"
-dynamic = ["version"]
 description = "Unified async Python client for decision models (Jev, Gemini, OpenAI)"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ['fastcore>=2.3.12', 'fastspec>=0.2.12', 'fasttransport>=0.0.4', 'aidialog>=0.0.43', 'httpx2>=2.16.2', 'pillow']
+version = "0.0.4"
 
 [project.optional-dependencies]
 dev = ['pytest', 'pycachy>=0.0.22']
@@ -32,9 +32,6 @@ fastdecisions = "fastdecisions.skill"
 
 [project.entry-points.fastaudit_import_allow]
 fastdecisions = "fastdecisions"
-
-[tool.setuptools.dynamic]
-version = {attr = "fastdecisions.__version__"}
 
 [tool.setuptools.packages.find]
 include = ["fastdecisions*"]

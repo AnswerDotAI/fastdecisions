@@ -4,7 +4,6 @@ Pass shared evidence (text, JSON, `aidialog.msg_parts.Msg` histories, or media) 
 """
 # - title: Top-level API
 
-__version__ = "0.0.4"
 
 from fasttransport.errors import APIError
 from .core import adecide, decide, Decider
