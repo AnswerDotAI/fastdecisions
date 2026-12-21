@@ -9,14 +9,14 @@ from fastdecisions.typesafe import (_mk_payload as jev_payload, _norm_response a
 from fastdecisions.gemini import _mk_payload as gem_payload, _norm_response as gem_norm, gemini_provider, prep_gemini_input
 from fastdecisions.openai import (_mk_payload as oai_payload, _norm_response as oai_norm, _openai_question,
     openai_provider, prep_openai_input)
-from conftest import TICKET, red_rect_img, solid_red_img
+from conftest import TICKET, RED_RECT, SOLID_RED
 
 
 def test_jev_state_payload_and_headers():
     assert (jev_spec.base_url, [o.name for o in jev_spec.ops]) == ('https://api.typesafe.ai', ['list', 'evaluate'])
     assert (providers['jev'], jev_provider.default_model) == (jev_provider, jev)
 
-    img = solid_red_img(320)
+    img = RED_RECT
     conv = [Msg('user', [Text('My order arrived broken.')]),
         Msg('assistant', [Thinking('check policy'), Text('I can refund that.'), ToolUse(id='1', name='refund', arguments=dict(order=42))]),
         Msg('tool', [ToolResult(id='1', name='refund', text=[Thinking('internal'), Text('refunded'), dict(ok=True)])])]
@@ -62,7 +62,7 @@ def test_jev_cached_live():
         assert isinstance(dec['billing'], NoulAnswer) and dec.cost > 0
         assert dec['billing'].confidence == pytest.approx(max(dec['billing'].noul, 1 - dec['billing'].noul))
 
-        body_img = jev_payload(red_rect_img(),
+        body_img = jev_payload(RED_RECT,
             dict(has_red=noul('Does this image contain a red rectangle?'), red_box=box('Locate the red rectangle.')), model=jev)
         hdrs_img = _req_hdrs(body_img)
         assert hdrs_img['TypeSafe-Danger-Zone-Images'] == 'true'
@@ -74,7 +74,7 @@ def test_jev_cached_live():
 
 
 def test_gemini_input_payload_and_safety():
-    img = solid_red_img(64)
+    img = SOLID_RED
     video = InputVideo('https://example.com/clip.mp4', start=1.5, end=8, fps=2)
     img_blk, vid_blk, doc_blk = prep_gemini_input([img, video, InputFile('https://example.com/inv.pdf')], resolution='low')
     assert (img_blk['type'], img_blk['mime_type'], img_blk['resolution']) == ('image', 'image/png', 'low')
@@ -133,7 +133,7 @@ def test_gemini_cached_live():
         assert (batch_dec.model, batch_dec.tone.choice) == (gem_dec, 'angry')
         assert batch_dec.billing.noul > 0.7 and batch_dec.prior_contact.noul > 0.5 and batch_dec.urgency.score > 1.0 and batch_dec.cost > 0
 
-        body_img = gem_payload(red_rect_img(), dict(has_red=noul('Does this image contain a red rectangle?'),
+        body_img = gem_payload(RED_RECT, dict(has_red=noul('Does this image contain a red rectangle?'),
             color=choice(['red', 'blue', 'green'], 'What color is the rectangle?')), resolution='low')
         img_dec = gem_norm(await gemini_provider.op_fn(cli)(**body_img), model=gem_dec)
         assert img_dec.has_red.noul > 0.7 and 'input_tokens_by_modality' in img_dec.usage.raw and img_dec.color.choice == 'red'
@@ -141,7 +141,7 @@ def test_gemini_cached_live():
 
 
 def test_openai_input():
-    img = solid_red_img(32)
+    img = SOLID_RED
     assert prep_openai_input([Text('hello')])[0]['content'] == [dict(type='input_text', text='hello')]
     tr = ToolResult(id='c1', name='lookup', text=[Thinking('SECRET_T'), Text('ok')], raw=dict(secret='SECRET_R'))
     assert prep_openai_input(tr)[0]['content'] == [dict(type='input_json', data=dict(type='tool_result', name='lookup', content=['ok'], id='c1'))]
@@ -181,7 +181,7 @@ def test_openai_tool_history():
 
 
 def test_openai_payload():
-    img = solid_red_img(32)
+    img = SOLID_RED
     q_prior = _openai_question('prior', noul('Prior contact?', true='Mentions previous ticket', false='First contact'))
     assert q_prior == dict(type='predicate', name='prior', instructions='Prior contact?\nTrue if: Mentions previous ticket\nFalse if: First contact')
     assert _openai_question('tone', choice(['angry', 'calm'], 'Tone?'))['choices'] == [dict(value='angry'), dict(value='calm')]
@@ -241,7 +241,7 @@ def test_openai_cached_live():
         hist_dec = oai_norm(await op(**body_hist), model=luna)
         assert hist_dec.refunded.noul > 0.7 and hist_dec.resolved.noul > 0.7
 
-        body_img = oai_payload(solid_red_img(32), dict(is_red='Is this image mostly red?'), model=luna, detail='low')
+        body_img = oai_payload(SOLID_RED, dict(is_red='Is this image mostly red?'), model=luna, detail='low')
         assert body_img['input'][0]['content'][0]['detail'] == 'low'
         img_dec = oai_norm(await op(**body_img), model=luna)
         assert img_dec.is_red.noul > 0.7

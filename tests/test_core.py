@@ -9,7 +9,7 @@ from fastdecisions.typesafe import jev_provider
 from fastdecisions.gemini import gemini_provider
 from fastdecisions.openai import openai_provider
 from fastdecisions.core import Decider, _norm_questions, adecide, decide, mk_client, resolve_provider
-from conftest import TICKET, red_rect_img
+from conftest import TICKET, RED_RECT
 
 
 def test_provider_routing_questions_and_options():
@@ -93,9 +93,8 @@ def test_cross_provider_cached_live():
             assert (await adecide(history, dict(resolved='Did the customer confirm their issue is resolved?'), model=m)).resolved.noul > 0.7
 
         vis_qs = dict(has_red='Does this image contain a red rectangle?', color=choice(['red', 'blue', 'green'], 'Main shape color?'))
-        red_img = red_rect_img()
         for m in (jev, gem_dec, luna):
-            r = await adecide(red_img, vis_qs, model=m, resolution='low')
+            r = await adecide(RED_RECT, vis_qs, model=m, resolution='low')
             assert r.has_red.noul > 0.7 and r.color.choice == 'red'
 
         triage = Decider(dict(billing='Is this about billing?', tone=choice(['angry', 'calm', 'excited'], 'Tone?')), model=jev)
