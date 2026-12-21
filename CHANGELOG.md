@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.4
+
+### Bug Fixes
+
+- Fix provider selection and tool-result handling ([#4](https://github.com/AnswerDotAI/fastdecisions/pull/4)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.3
 
 ### Bugs Squashed
