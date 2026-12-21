@@ -15,7 +15,7 @@ classifiers = [
     "Programming Language :: Python :: 3 :: Only",
 ]
 dependencies = ['fastcore>=2.3.12', 'fastspec>=0.2.12', 'fasttransport>=0.0.4', 'aidialog>=0.0.43', 'httpx2>=2.16.2', 'pillow']
-version = "0.0.4"
+version = "0.0.5"
 
 [project.optional-dependencies]
 dev = ['pytest', 'pycachy>=0.0.25']
