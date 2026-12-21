@@ -262,6 +262,47 @@ class Decision(Mapping, BasicRepr):
         det = '\n'.join(f'- `{k}`: `{v}`' for k, v in self.answers.items())
         return '\n'.join(rows) + '\n\n::: details\n\n- ' + '\n- '.join(meta_bits) + f'\n{det}\n\n:::'
 
+class _Lower:
+    def __init__(self, drop_server_tools): self.dropped = set() if drop_server_tools else None
+
+    def call_id(self, p): return p.id or (p.raw or {}).get('call_id')
+
+    def omit(self, p):
+        if isinstance(p, Thinking): return True
+        if self.dropped is None: return False
+        if isinstance(p, ToolUse) and p.server:
+            if p.id: self.dropped.add(p.id)
+            return True
+        return isinstance(p, ToolResult) and self.call_id(p) in self.dropped
+
+    def tool(self, p, on_media):
+        if isinstance(p, ToolUse):
+            args = self.lower(p.arguments, on_media)
+            d = dict(type='tool_use', name=p.name, arguments=None if args is UNSET else args)
+            cid = p.id
+        else:
+            content = self.lower(p.text, on_media)
+            d = dict(type='tool_result', name=p.name, content='' if content is UNSET else content)
+            cid = self.call_id(p)
+        if cid is not None: d['id'] = cid
+        return d
+
+    def lower(self, x, on_media):
+        if self.omit(x): return UNSET
+        if isinstance(x, (Text, Refusal)): return x.text or ''
+        if isinstance(x, Media):
+            if on_media is None: raise ValueError(f"Unsupported media part: {type(x).__name__}")
+            return on_media(x)
+        if isinstance(x, (ToolUse, ToolResult)): return self.tool(x, on_media)
+        if isinstance(x, Part): raise ValueError(f"Unsupported Part type: {type(x).__name__}")
+        if isinstance(x, Msg):
+            parts = self.lower(x.content, on_media)
+            if not parts: return UNSET
+            return dict(role=x.role, content=parts[0] if len(parts)==1 and isinstance(parts[0], str) else parts)
+        if isinstance(x, dict): return {k: v for k, p in x.items() if (v := self.lower(p, on_media)) is not UNSET}
+        if isinstance(x, (list, tuple)): return [v for p in x if (v := self.lower(p, on_media)) is not UNSET]
+        return x
+
 def lower_state(
     o, # Value, `Msg`, `Part`, or nested dict/list/tuple structure to lower to JSON-ready data
     on_media=None, # Optional callable `(p:Media) -> Any` returning a placeholder or `UNSET`; raises `ValueError` on `Media` when `None`
@@ -269,35 +310,4 @@ def lower_state(
     drop_server_tools:bool=False, # Drop provider-executed `ToolUse(server=True)` parts and their matching `ToolResult`s?
 ):
     "Recursively lower `aidialog` `Msg`/`Part` objects into JSON-ready structures, returning `UNSET` for dropped items."
-    dropped = set() if drop_server_tools else None
-    def _walk(x):
-        if isinstance(x, Thinking): return UNSET
-        if isinstance(x, (Text, Refusal)): return x.text or ''
-        if isinstance(x, Media):
-            if on_media is None: raise ValueError(f"Unsupported media part: {type(x).__name__}")
-            return on_media(x)
-        if isinstance(x, ToolUse):
-            if dropped is not None and getattr(x, 'server', False):
-                if x.id: dropped.add(x.id)
-                return UNSET
-            args = _walk(x.arguments)
-            d = dict(type='tool_use', name=x.name, arguments=None if args is UNSET else args)
-            if x.id is not None: d['id'] = x.id
-            return d
-        if isinstance(x, ToolResult):
-            cid = x.id or (x.raw or {}).get('call_id')
-            if dropped is not None and cid and cid in dropped: return UNSET
-            content = _walk(x.text)
-            if content is UNSET: content = ''
-            d = dict(type='tool_result', name=x.name, content=content)
-            if cid is not None: d['id'] = cid
-            return d
-        if isinstance(x, Part): raise ValueError(f"Unsupported Part type: {type(x).__name__}")
-        if isinstance(x, Msg):
-            parts = [v for p in x.content if (v := _walk(p)) is not UNSET]
-            if not parts: return UNSET
-            return dict(role=x.role, content=parts[0] if len(parts) == 1 and isinstance(parts[0], str) else parts)
-        if isinstance(x, dict): return {k: v for k, raw_v in x.items() if (v := _walk(raw_v)) is not UNSET}
-        if isinstance(x, (list, tuple)): return [v for raw_v in x if (v := _walk(raw_v)) is not UNSET]
-        return x
-    return _walk(o)
+    return _Lower(drop_server_tools).lower(o, on_media)

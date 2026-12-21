@@ -4,11 +4,11 @@ from fasttransport.errors import APIError
 from aidialog.msg_parts import InputAudio, InputFile, InputImage, InputVideo, Msg, Part, Text, Thinking, ToolResult, ToolUse
 from fastdecisions.utils import Usage, mk_provider_client, providers
 from fastdecisions.types import BoxAnswer, Decision, NoulAnswer, RefusalAnswer, box, choice, gem_dec, jev, luna, noul, score
-from fastdecisions.typesafe import (_img_bytes_fmt, _mk_payload as jev_payload, _norm_response as jev_norm,
-    _register_img, _req_hdrs, jev_provider, jev_spec, prep_jev_state)
-from fastdecisions.gemini import _media_block, _mk_payload as gem_payload, _norm_response as gem_norm, gemini_provider, prep_gemini_input
+from fastdecisions.typesafe import (_mk_payload as jev_payload, _norm_response as jev_norm,
+    _req_hdrs, jev_provider, jev_spec, prep_jev_state)
+from fastdecisions.gemini import _mk_payload as gem_payload, _norm_response as gem_norm, gemini_provider, prep_gemini_input
 from fastdecisions.openai import (_mk_payload as oai_payload, _norm_response as oai_norm, _openai_question,
-    _user_parts, openai_provider, prep_openai_input)
+    openai_provider, prep_openai_input)
 from conftest import TICKET, red_rect_img, solid_red_img
 
 
@@ -17,11 +17,6 @@ def test_jev_state_payload_and_headers():
     assert (providers['jev'], jev_provider.default_model) == (jev_provider, jev)
 
     img = solid_red_img(320)
-    assert _img_bytes_fmt(img)[0] == 'png'
-    assets = {}
-    key = _register_img(img, assets)
-    assert assets[key]['format'] == 'png'
-
     conv = [Msg('user', [Text('My order arrived broken.')]),
         Msg('assistant', [Thinking('check policy'), Text('I can refund that.'), ToolUse(id='1', name='refund', arguments=dict(order=42))]),
         Msg('tool', [ToolResult(id='1', name='refund', text=[Thinking('internal'), Text('refunded'), dict(ok=True)])])]
@@ -41,6 +36,7 @@ def test_jev_state_payload_and_headers():
     st_img, asts_img = prep_jev_state(Msg('user', [Text('Look at this photo:'), img]))
     img_key = first(asts_img)
     assert (len(asts_img), st_img) == (1, dict(role='user', content=['Look at this photo:', img_key]))
+    assert asts_img[img_key]['format'] == 'png'
     assert prep_jev_state(img)[0] == img_key
     with pytest.raises(ValueError, match='does not support InputAudio'): prep_jev_state(InputAudio('data:audio/wav;base64,AA=='))
 
@@ -79,13 +75,12 @@ def test_jev_cached_live():
 
 def test_gemini_input_payload_and_safety():
     img = solid_red_img(64)
-    img_blk = _media_block(img, resolution='low')
-    vid_blk = _media_block(InputVideo('https://example.com/clip.mp4', start=1.5, end=8, fps=2))
-    doc_blk = _media_block(InputFile('https://example.com/inv.pdf'))
+    video = InputVideo('https://example.com/clip.mp4', start=1.5, end=8, fps=2)
+    img_blk, vid_blk, doc_blk = prep_gemini_input([img, video, InputFile('https://example.com/inv.pdf')], resolution='low')
     assert (img_blk['type'], img_blk['mime_type'], img_blk['resolution']) == ('image', 'image/png', 'low')
     assert (vid_blk['type'], vid_blk['processing']) == ('video', dict(type='static', start_offset='1.5s', end_offset='8s', fps=2))
     assert doc_blk['type'] == 'document'
-    with pytest.raises(ValueError, match='Unsupported InputImage source'): _media_block(InputImage('gs://bucket/photo.png'))
+    with pytest.raises(ValueError, match='Unsupported InputImage source'): prep_gemini_input(InputImage('gs://bucket/photo.png'))
 
     t1 = [Msg('assistant', [Thinking('plan'), ToolUse(id='a', name='get', arguments=dict(x=1)), ToolUse(id='b', name='get', arguments=dict(x=2))]),
         Msg('tool', [ToolResult(id='a', name='get', text='yes'), ToolResult(id='b', name='get', text='no')])]
@@ -145,16 +140,15 @@ def test_gemini_cached_live():
     asyncio.run(_run())
 
 
-def test_openai_input_payload_and_normalization():
+def test_openai_input():
     img = solid_red_img(32)
-    assert _user_parts([Text('hello')]) == [dict(type='input_text', text='hello')]
-    assert _user_parts([img], detail='low')[0]['detail'] == 'low'
-    tr_parts = _user_parts([ToolResult(id='c1', name='lookup', text=[Thinking('SECRET_T'), Text('ok')], raw=dict(secret='SECRET_R'))])
-    assert tr_parts == [dict(type='input_json', data=dict(type='tool_result', name='lookup', content=['ok'], id='c1'))]
-    with pytest.raises(ValueError, match='does not support InputAudio'): _user_parts([InputAudio('data:audio/wav;base64,AA==')])
-    with pytest.raises(ValueError, match='does not support InputFile'): _user_parts([InputFile('https://example.com/doc.pdf')])
+    assert prep_openai_input([Text('hello')])[0]['content'] == [dict(type='input_text', text='hello')]
+    tr = ToolResult(id='c1', name='lookup', text=[Thinking('SECRET_T'), Text('ok')], raw=dict(secret='SECRET_R'))
+    assert prep_openai_input(tr)[0]['content'] == [dict(type='input_json', data=dict(type='tool_result', name='lookup', content=['ok'], id='c1'))]
+    with pytest.raises(ValueError, match='does not support InputAudio'): prep_openai_input(InputAudio('data:audio/wav;base64,AA=='))
+    with pytest.raises(ValueError, match='does not support InputFile'): prep_openai_input(InputFile('https://example.com/doc.pdf'))
     class _UnknownPart(Part): pass
-    with pytest.raises(ValueError, match='Unsupported Part type'): _user_parts([_UnknownPart()])
+    with pytest.raises(ValueError, match='Unsupported Part type'): prep_openai_input(_UnknownPart())
 
     assert prep_openai_input('Hello') == 'Hello'
     nested_in = prep_openai_input(dict(ticket_id=7, history=[Msg('assistant', [Thinking('skip')]), Msg('user', [Text('Refund me')])], note=None))
@@ -164,6 +158,8 @@ def test_openai_input_payload_and_normalization():
     nested_img = prep_openai_input(dict(ticket_id=7, photo=img), detail='low')
     assert ([p['type'] for p in nested_img[0]['content']], nested_img[0]['content'][1]['detail']) == (['input_json', 'input_image'], 'low')
 
+
+def test_openai_tool_history():
     m_asst = Msg('assistant', [Thinking('check policy'), ToolUse(id='s1', name='web_search', arguments={}, server=True),
         ToolUse(id='c1', name='refund', arguments=dict(order=42)), Text('I issued a refund.')],
         raw=[dict(type='reasoning', summary=[])], raw_api='openai')
@@ -178,9 +174,14 @@ def test_openai_input_payload_and_normalization():
         Msg('tool', [ToolResult(id='s1', name='web_search', text='res')])]
     with pytest.raises(ValueError, match='no OpenAI Decisions input items'): prep_openai_input(Msg('assistant', [Thinking('only')]))
     with pytest.raises(ValueError, match='no OpenAI Decisions input items'): prep_openai_input(srv_only)
+    with pytest.raises(ValueError, match='no OpenAI Decisions input items'): prep_openai_input([m.content[0] for m in srv_only])
     with pytest.raises(ValueError, match='must not be empty'): prep_openai_input([])
-    with pytest.raises(ValueError, match='only accept ToolResult'): prep_openai_input([Msg('tool', [Text('oops')])])
+    for invalid in [Text('oops'), srv_only[0].content[0]]:
+        with pytest.raises(ValueError, match='only accept ToolResult'): prep_openai_input(Msg('tool', [invalid]))
 
+
+def test_openai_payload():
+    img = solid_red_img(32)
     q_prior = _openai_question('prior', noul('Prior contact?', true='Mentions previous ticket', false='First contact'))
     assert q_prior == dict(type='predicate', name='prior', instructions='Prior contact?\nTrue if: Mentions previous ticket\nFalse if: First contact')
     assert _openai_question('tone', choice(['angry', 'calm'], 'Tone?'))['choices'] == [dict(value='angry'), dict(value='calm')]
@@ -194,6 +195,8 @@ def test_openai_input_payload_and_normalization():
     assert oai_payload(img, dict(red='Red?'), detail='low')['input'][0]['content'][0]['detail'] == 'low'
     with pytest.raises(ValueError, match='non-empty'): oai_payload('hi', {})
 
+
+def test_openai_normalization():
     mixed_raw = dict(model=luna, answers=[dict(type='predicate', name='ok', probability=0.9), dict(type='refusal', name='blocked')],
         usage=dict(input_tokens=1000, input_tokens_details=dict(cached_tokens=400, cache_write_tokens=100), output_tokens=0, total_tokens=1000))
     mixed_dec = oai_norm(mixed_raw, model=luna, questions=dict(ok='Ok?', blocked='Blocked?'))

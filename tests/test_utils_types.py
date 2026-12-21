@@ -24,6 +24,7 @@ def test_usage_and_pricing():
     assert (gem_meta.input_cost_per_token, gem_meta.output_cost_per_token, gem_meta.cache_read_input_token_cost) == (1e-7, 0.0, 1e-7)
     assert (oai_meta.input_cost_per_token, oai_meta.output_cost_per_token, oai_meta.cache_read_input_token_cost) == (1e-7, 0.0, 1e-8)
     assert get_model_info('models/gemini-decision-1').input_cost_per_token == 1e-7
+    assert get_model_info('oai_dec') == oai_meta
     assert get_model_info('typesafe/jev-1.14.0').input_cost_per_token == 4.2e-8
     assert get_model_info('jev-1.14.0', 'typesafe').input_cost_per_token == 4.2e-8
     assert (infer_api_name('gpt-6-luna'), infer_api_name('o3-mini')) == ('openai', None)
