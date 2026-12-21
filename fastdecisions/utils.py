@@ -87,7 +87,7 @@ def register_provider(p:Provider) -> Provider:
     providers[p.name] = p
     return p
 
-def _auth_hdrs(auth, api_key:str=None, oauth_token:str=None) -> dict:
+def _auth_hdrs(auth, api_key:str, oauth_token:str) -> dict:
     if callable(auth): return auth(api_key, oauth_token)
     if oauth_token: return {'Authorization': f'Bearer {oauth_token}'}
     if not api_key: return {}
@@ -144,12 +144,16 @@ def resize_b64(
     max_sz:int, # Maximum allowed long-edge dimension in pixels
 ) -> str:
     "Downscale a base64 image so its longest edge is at most `max_sz`, preserving aspect ratio."
+    return _resize_b64(b64, max_sz)[1]
+
+def _resize_b64(b64, max_sz):
     img = PImg.open(io.BytesIO(base64.b64decode(b64)))
-    if max(img.size) <= max_sz: return b64
-    img.thumbnail((max_sz, max_sz), PImg.Resampling.LANCZOS)
     fmt = (img.format or 'PNG').upper()
     if fmt == 'JPG': fmt = 'JPEG'
-    return base64.b64encode(img_bytes(img, fmt=fmt)).decode()
+    if max(img.size) > max_sz:
+        img.thumbnail((max_sz, max_sz), PImg.Resampling.LANCZOS)
+        b64 = base64.b64encode(img_bytes(img, fmt=fmt)).decode()
+    return fmt.lower(), b64
 
 _jev_meta = dict(input_cost_per_token=4.2e-8, output_cost_per_token=0.0, max_input_tokens=65536)
 
@@ -187,10 +191,9 @@ def get_model_info(
 ):
     "Return built-in metadata for `(provider, model)`, or an empty `AttrDict` when unknown."
     if not model: return dict2obj({})
-    v, m = split_vendor(model)
+    v, m = split_vendor(resolve_model(model))
     if v == 'models': v = None
     provider = norm_provider_name(ifnone(provider, v or infer_api_name(m)))
-    m = resolve_model(m)
     return dict2obj(dict(model_info.get((provider, m), {})))
 
 def price_tier(meta:dict, n_tokens:int) -> str:

@@ -13,119 +13,99 @@ from fastcore.utils import *
 from aidialog.msg_parts import Msg, Part, Text, Thinking, Refusal, Media, InputImage, ToolUse, ToolResult, tool_text
 from .utils import Usage, Provider, register_provider, load_bundled_spec, model_aliases
 from .types import (Decision, NoulAnswer, ChoiceAnswer, ScoreAnswer, RefusalAnswer, luna,
-    norm_question, score_criteria_list, check_answers, lower_state)
+    norm_question, score_criteria_list, check_answers, _Lower)
 
 openai_spec = load_bundled_spec('openai')
 model_aliases.update(dict(luna=luna, oai_dec=luna))
 
 def _sanid(id_str) -> str: return str(id_str or '')[:64]
 
-def _img_part(p:Media, allow_img:bool=True, detail:str=None) -> dict:
-    if not isinstance(p, InputImage):
-        raise ValueError(f"OpenAI Decisions does not support {type(p).__name__} inputs; only InputImage is supported")
-    if not allow_img: raise ValueError('OpenAI Decisions only supports InputImage in user messages and tool outputs')
-    if not p.text: raise ValueError('InputImage has empty `text`')
-    if not p.text.startswith(('data:', 'http://', 'https://')):
-        raise ValueError(f"OpenAI Decisions requires a data URL or HTTP(S) URL for InputImage, got {p.text[:60]!r}")
-    out = dict(type='input_image', image_url=p.text)
-    if d := (detail or getattr(p, 'detail', None)): out['detail'] = d
-    return out
+class _OpenAIInput(_Lower):
+    def __init__(self, detail):
+        super().__init__(drop_server_tools=True)
+        self.detail = detail
 
-def _lower_oai(obj, allow_img:bool=True, detail:str=None):
-    imgs = []
-    def _on_media(p):
-        imgs.append(_img_part(p, allow_img=allow_img, detail=detail))
-        return f'[image_{len(imgs)}]'
-    return lower_state(obj, on_media=_on_media, drop_server_tools=True), imgs
+    def image(self, p, allow_img):
+        if not isinstance(p, InputImage):
+            raise ValueError(f"OpenAI Decisions does not support {type(p).__name__} inputs; only InputImage is supported")
+        if not allow_img: raise ValueError('OpenAI Decisions only supports InputImage in user messages and tool outputs')
+        if not p.text: raise ValueError('InputImage has empty `text`')
+        if not p.text.startswith(('data:', 'http://', 'https://')):
+            raise ValueError(f"OpenAI Decisions requires a data URL or HTTP(S) URL for InputImage, got {p.text[:60]!r}")
+        out = dict(type='input_image', image_url=p.text)
+        if d := (self.detail or getattr(p, 'detail', None)): out['detail'] = d
+        return out
 
-def _json_parts(obj, allow_img:bool=True, detail:str=None) -> list[dict]:
-    data, imgs = _lower_oai(obj, allow_img=allow_img, detail=detail)
-    if data is UNSET: return imgs
-    return [dict(type='input_json', data=data), *imgs]
+    def json_parts(self, obj, allow_img, tool=False):
+        imgs = []
+        def on_media(p):
+            imgs.append(self.image(p, allow_img))
+            return f'[image_{len(imgs)}]'
+        data = self.lower(obj, on_media)
+        if tool and not imgs: return '' if data is UNSET else tool_text(data)
+        if data is UNSET: return imgs
+        return [dict(type='input_json', data=data), *imgs]
 
-def _user_parts(items, allow_img:bool=True, detail:str=None) -> list[dict]:
-    parts = []
-    for p in items:
-        if isinstance(p, Thinking): continue
-        if isinstance(p, (Text, Refusal)): parts.append(dict(type='input_text', text=p.text or ''))
-        elif isinstance(p, Media): parts.append(_img_part(p, allow_img=allow_img, detail=detail))
-        elif isinstance(p, (dict, list, tuple, Msg, Part)): parts.extend(_json_parts(p, allow_img=allow_img, detail=detail))
-        elif isinstance(p, (str, int, float, bool)): parts.append(dict(type='input_text', text=str(p)))
-        elif p is None: parts.append(dict(type='input_text', text='null'))
-        else: raise ValueError(f"Unsupported OpenAI Decisions content item: {type(p).__name__}")
-    return parts
+    def parts(self, items, allow_img=True):
+        parts = []
+        for p in items:
+            if isinstance(p, (Text, Refusal)): parts.append(dict(type='input_text', text=p.text or ''))
+            elif isinstance(p, Media): parts.append(self.image(p, allow_img))
+            elif isinstance(p, (dict, list, tuple, Msg, Part)): parts.extend(self.json_parts(p, allow_img))
+            elif isinstance(p, (str, int, float, bool)): parts.append(dict(type='input_text', text=str(p)))
+            elif p is None: parts.append(dict(type='input_text', text='null'))
+            else: raise ValueError(f"Unsupported OpenAI Decisions content item: {type(p).__name__}")
+        return parts
 
-def _tool_result_item(p:ToolResult, detail:str=None) -> dict:
-    cid = _sanid(p.id or (p.raw or {}).get('call_id'))
-    if isinstance(p.text, list): out = _user_parts(p.text, allow_img=True, detail=detail) or ''
-    elif isinstance(p.text, Media): out = [_img_part(p.text, detail=detail)]
-    else:
-        data, imgs = _lower_oai(p.text, allow_img=True, detail=detail)
-        if imgs: out = ([dict(type='input_json', data=data)] if data is not UNSET else []) + imgs
-        else: out = '' if data is UNSET else tool_text(data)
-    return dict(type='function_call_output', call_id=cid, output=out)
+    def user(self, content, role='user'):
+        parts = self.parts(content, role=='user')
+        return [dict(type='message', role=role, content=parts)] if parts else []
 
-def _assistant_items(m:Msg, dropped_ids:set) -> list[dict]:
-    items, buf = [], []
-    def flush():
-        if buf:
-            items.append(dict(type='message', role='assistant', content=list(buf)))
-            buf.clear()
-    for p in m.content:
-        if isinstance(p, Thinking): continue
-        if isinstance(p, Text): buf.append(dict(type='output_text', text=p.text or ''))
-        elif isinstance(p, Refusal): buf.append(dict(type='refusal', refusal=p.text or ''))
-        elif isinstance(p, ToolUse):
-            if getattr(p, 'server', False):
-                if cid := _sanid(p.id): dropped_ids.add(cid)
-                continue
-            flush()
-            args = p.arguments if isinstance(p.arguments, str) else dumps(p.arguments if p.arguments is not None else {})
-            items.append(dict(type='function_call', call_id=_sanid(p.id), name=p.name, arguments=args))
-        elif isinstance(p, Media): raise ValueError(f"OpenAI Decisions does not support {type(p).__name__} in assistant messages")
-    flush()
-    return items
+    def result(self, p):
+        if not isinstance(p, (ToolResult, Thinking)):
+            raise ValueError(f"OpenAI Decisions tool messages only accept ToolResult parts, got {type(p).__name__}")
+        if self.omit(p): return
+        if isinstance(p.text, list): out = self.parts(p.text) or ''
+        elif isinstance(p.text, Media): out = self.parts([p.text])
+        else: out = self.json_parts(p.text, allow_img=True, tool=True)
+        return dict(type='function_call_output', call_id=_sanid(self.call_id(p)), output=out)
 
-def _msgs_to_openai(msgs:list[Msg], detail:str=None) -> list[dict]:
-    items, dropped_ids = [], set()
-    for m in msgs:
-        if m.role in ('user', 'system', 'developer'):
-            parts = _user_parts(m.content, allow_img=(m.role == 'user'), detail=detail)
-            if parts: items.append(dict(type='message', role=m.role, content=parts))
-        elif m.role == 'assistant': items.extend(_assistant_items(m, dropped_ids))
-        elif m.role == 'tool':
-            for p in m.content:
-                if isinstance(p, ToolResult):
-                    cid = _sanid(p.id or (p.raw or {}).get('call_id'))
-                    if cid and cid in dropped_ids: continue
-                    items.append(_tool_result_item(p, detail=detail))
-                elif isinstance(p, Thinking): continue
-                else: raise ValueError(f"OpenAI Decisions tool messages only accept ToolResult parts, got {type(p).__name__}")
-        else: raise ValueError(f"Unsupported Msg role {m.role!r} for OpenAI Decisions")
-    if not items: raise ValueError('`state` produced no OpenAI Decisions input items')
-    return items
+    def assistant(self, content):
+        items, buf = [], []
+        for p in content:
+            if self.omit(p): continue
+            if isinstance(p, (Text, Refusal)):
+                if not buf: items.append(dict(type='message', role='assistant', content=buf))
+                if isinstance(p, Text): buf.append(dict(type='output_text', text=p.text or ''))
+                else: buf.append(dict(type='refusal', refusal=p.text or ''))
+            elif isinstance(p, ToolUse):
+                buf = []
+                args = p.arguments if isinstance(p.arguments, str) else dumps(p.arguments if p.arguments is not None else {})
+                items.append(dict(type='function_call', call_id=_sanid(p.id), name=p.name, arguments=args))
+            elif isinstance(p, Media): raise ValueError(f"OpenAI Decisions does not support {type(p).__name__} in assistant messages")
+        return items
+
+    def message(self, m):
+        if m.role in ('user', 'system', 'developer'): return self.user(m.content, m.role)
+        if m.role=='assistant': return self.assistant(m.content)
+        if m.role=='tool': return [r for p in m.content if (r := self.result(p))]
+        raise ValueError(f"Unsupported Msg role {m.role!r} for OpenAI Decisions")
 
 def prep_openai_input(
     state, # String, JSON dict/list, `Msg`, `list[Msg]`, `Part`, or `list[Part]`
     detail:str=None, # Optional OpenAI image detail level (e.g. `'low'`, `'high'`, `'auto'`)
 ):
     "Convert canonical `state` into an OpenAI Decisions `input` string or item list."
-    if isinstance(state, str): return state
-    if isinstance(state, Msg): return _msgs_to_openai([state], detail=detail)
-    if isinstance(state, Part):
-        parts = _user_parts([state], allow_img=True, detail=detail)
-        if not parts: raise ValueError('`state` produced no OpenAI Decisions input items')
-        return [dict(type='message', role='user', content=parts)]
-    if isinstance(state, dict): return [dict(type='message', role='user', content=_json_parts(state, allow_img=True, detail=detail))]
-    if isinstance(state, (list, tuple)):
+    if isinstance(state, (Msg, Part)): state = [state]
+    conv = _OpenAIInput(detail)
+    if isinstance(state, dict): items = conv.user([state])
+    elif isinstance(state, (list, tuple)):
         if not state: raise ValueError('`state` must not be empty')
-        if all(isinstance(x, Msg) for x in state): return _msgs_to_openai(list(state), detail=detail)
-        if all(isinstance(x, Part) for x in state):
-            parts = _user_parts(state, allow_img=True, detail=detail)
-            if not parts: raise ValueError('`state` produced no OpenAI Decisions input items')
-            return [dict(type='message', role='user', content=parts)]
-        return [dict(type='message', role='user', content=_json_parts(list(state), allow_img=True, detail=detail))]
-    return str(state)
+        if all(isinstance(x, Msg) for x in state): items = [item for m in state for item in conv.message(m)]
+        else: items = conv.user(state if all(isinstance(x, Part) for x in state) else [state])
+    else: return str(state)
+    if not items: raise ValueError('`state` produced no OpenAI Decisions input items')
+    return items
 
 def _str_val(v) -> str: return v if isinstance(v, str) else dumps(v, ensure_ascii=False)
 
@@ -187,7 +167,7 @@ def _norm_usage(resp:dict) -> Usage:
     return Usage(prompt_tokens=pt, completion_tokens=ct, total_tokens=tt,
         cached_tokens=cached, cache_creation_tokens=cwrite, reasoning_tokens=reas, raw=u)
 
-def _norm_openai_answer(a:dict, q:dict=None):
+def _norm_openai_answer(a:dict, q:dict):
     a = obj2dict(a)
     t = a.get('type')
     if t == 'predicate': return NoulAnswer(noul=a['probability'], confidence=a.get('confidence'), raw=a)

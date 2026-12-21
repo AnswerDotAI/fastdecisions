@@ -11,35 +11,20 @@ __all__ = ['jev_spec', 'jev_provider', 'prep_jev_state']
 
 import base64, hashlib, httpx2
 from fastcore.utils import *
-from aidialog.msg_parts import Media, InputImage, data_url, url_mime
-from .utils import Provider, Usage, load_bundled_spec, model_aliases, register_provider, resize_b64
+from aidialog.msg_parts import Media, InputImage, data_url
+from .utils import Provider, Usage, load_bundled_spec, model_aliases, register_provider, _resize_b64
 from .types import Decision, check_answers, jev, lower_state, norm_answer, norm_question, score_criteria_list
 
 jev_spec = load_bundled_spec('jev')
 model_aliases.update(dict(jev=jev, jev_latest='jev-latest', jev_preview='jev-preview', jev114=jev, jev113='jev-1.13.0'))
 
-def _img_bytes_fmt(img:InputImage, max_sz:int=1568) -> tuple[str, str]:
-    "Extract `(fmt, b64)` from an `InputImage`, fetching HTTPS URLs and resizing past `max_sz`."
+def _img_b64(img:InputImage):
     if not img.text: raise ValueError('InputImage has empty `text`')
-    if parsed := data_url(img.text): mime, b64 = parsed
-    elif img.text.startswith(('http://', 'https://')):
-        r = httpx2.get(img.text, follow_redirects=True)
-        r.raise_for_status()
-        mime = (r.headers.get('content-type', '').split(';')[0].strip() or img.mime or url_mime(img.text))
-        b64 = base64.b64encode(r.content).decode()
-    else: raise ValueError(f"Unsupported InputImage source: {img.text[:60]!r}")
-    b64 = resize_b64(b64, max_sz)
-    raw = base64.b64decode(b64)
-    fmt = (detect_mime(raw) or mime).split('/')[-1].lower()
-    if fmt == 'jpg': fmt = 'jpeg'
-    if fmt not in ('png', 'jpeg'): raise ValueError(f"Jev only supports PNG and JPEG images, got {fmt!r}")
-    return fmt, b64
-
-def _register_img(img:InputImage, assets:dict, max_sz:int=1568) -> str:
-    fmt, b64 = _img_bytes_fmt(img, max_sz=max_sz)
-    key = f'__img_{hashlib.sha256(b64.encode()).hexdigest()[:12]}__'
-    assets.setdefault(key, dict(type='image', format=fmt, data_base64=b64))
-    return key
+    if parsed := data_url(img.text): return parsed[1]
+    if not img.text.startswith(('http://', 'https://')): raise ValueError(f"Unsupported InputImage source: {img.text[:60]!r}")
+    r = httpx2.get(img.text, follow_redirects=True)
+    r.raise_for_status()
+    return base64.b64encode(r.content).decode()
 
 def prep_jev_state(
     state, # String, JSON dict/list, `Msg`, `list[Msg]`, `InputImage`, or nested combination
@@ -49,8 +34,12 @@ def prep_jev_state(
     "Normalize `state` for Jev using `lower_state`, returning `(state_json, assets_dict)`."
     out_assets = dict(assets) if assets else {}
     def _on_media(p:Media):
-        if isinstance(p, InputImage): return _register_img(p, out_assets, max_sz=max_sz)
-        raise ValueError(f"Jev does not support {type(p).__name__} inputs; only PNG/JPEG InputImage is supported")
+        if not isinstance(p, InputImage): raise ValueError(f"Jev does not support {type(p).__name__} inputs; only PNG/JPEG InputImage is supported")
+        fmt, b64 = _resize_b64(_img_b64(p), max_sz)
+        if fmt not in ('png', 'jpeg'): raise ValueError(f"Jev only supports PNG and JPEG images, got {fmt!r}")
+        key = f'__img_{hashlib.sha256(b64.encode()).hexdigest()[:12]}__'
+        out_assets.setdefault(key, dict(type='image', format=fmt, data_base64=b64))
+        return key
     res = lower_state(state, on_media=_on_media)
     if res is UNSET or (isinstance(state, (list, tuple)) and state and not res):
         raise ValueError('`state` has no non-omitted content after lowering')

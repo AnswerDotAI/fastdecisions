@@ -23,7 +23,7 @@ _RES_TYPES = {'image', 'video', 'document'}
 
 def _media_block(
     p:Media, # `InputImage`, `InputAudio`, `InputVideo`, or `InputFile`
-    resolution:str=None, # Optional Gemini `MediaResolution` ('low', 'medium', 'high', 'ultra_high')
+    resolution:str, # Optional Gemini `MediaResolution` ('low', 'medium', 'high', 'ultra_high')
 ) -> dict:
     "Convert an `aidialog.msg_parts.Media` part into a Gemini Decisions content block."
     mtype = _MEDIA_TYPES.get(type(p))
@@ -56,7 +56,7 @@ def prep_gemini_input(
         return state
     media_blocks = []
     def _on_media(p:Media):
-        media_blocks.append(_media_block(p, resolution=resolution))
+        media_blocks.append(_media_block(p, resolution))
         return UNSET
     low = lower_state(state, on_media=_on_media)
     empty = low is UNSET or (isinstance(low, (str, list, dict)) and not low)
