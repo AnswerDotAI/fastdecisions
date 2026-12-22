@@ -1,8 +1,8 @@
 """Shared provider registry, client construction, token usage, pricing metadata, retries, image resizing, and offline spec loaders.
 
-`Provider` and `mk_provider_client` construct async `fastspec.OpenAPIClient` instances with `retries=0` and `follow_redirects=False` so `_retry_call` is the sole retry layer and redirects never forward auth headers. Custom `base_url` overrides skip `provider.env` unless explicit credentials are passed.
+`mk_provider_client` builds an async `fastspec.OpenAPIClient` with connection retries and redirects disabled. Only `retry_model_call` retries requests. Custom `base_url` overrides skip `provider.env` unless you pass credentials.
 
-Built-in per-token pricing and context limits live in `model_info` with no external downloads; extend or override rates locally with `register_model_info`, and compute tiered USD cost with `calc_cost`. `_classify_error` upgrades context-limit `APIError` failures to non-retryable `ContextWindowExceededError`.
+`model_info` stores per-token prices and context limits locally. Use `register_model_info` to override rates and `calc_cost` for tiered USD costs. A request that exceeds a provider's context limit raises `ContextWindowExceededError`.
 """
 # - order: 6
 # - title: Utilities
@@ -12,7 +12,7 @@ __all__ = ['providers', 'provider_aliases', 'model_aliases', 'model_info', 'defa
            'infer_api_name', 'register_model_info', 'get_model_info', 'price_tier', 'tier_rate', 'calc_cost',
            'ContextWindowExceededError', 'load_spec', 'load_bundled_spec']
 
-import asyncio, base64, io
+import base64, io
 from dataclasses import replace
 from importlib.resources import files
 from operator import attrgetter
@@ -21,7 +21,7 @@ from types import SimpleNamespace
 from PIL import Image as PImg
 from fastcore.utils import *
 from fasttransport.core import AsyncTransport
-from fasttransport.errors import APIError
+from fasttransport.errors import ContextWindowExceededError
 from fastspec.oapi import OpenAPIClient
 from fastspec.spec import SpecParser
 
@@ -225,43 +225,6 @@ def calc_cost(
     c_write = tier_rate(meta, 'cache_creation_input_token_cost', tier, inp)
     out = tier_rate(meta, 'output_cost_per_token', tier)
     return uncached * inp + usage.cached_tokens * c_read + usage.cache_creation_tokens * c_write + usage.completion_tokens * out
-
-class ContextWindowExceededError(APIError):
-    "Raised when a provider rejects a request for exceeding its token limit."
-
-_CTX_PHRASES = ('exceed context limit', 'maximum context length', 'maximum context limit', "longer than the model's context length",
-    'input tokens exceed the configured limit', 'exceeds the maximum number of tokens allowed',
-    'prompt is too long', 'exceeds the context window', 'max_tokens_exceeded')
-
-def _is_ctx_exceeded(code, msg):
-    m = (msg or '').lower()
-    if any(x in m for x in ('string_above_max_length', "invalid 'user'")): return False
-    if str(code or '').lower() in ('context_length_exceeded', 'max_tokens_exceeded'): return True
-    return any(s in m for s in _CTX_PHRASES)
-
-def _classify_error(exc:Exception) -> Exception:
-    "Upgrade `APIError` to `ContextWindowExceededError` when it matches a context-limit failure."
-    if not isinstance(exc, APIError): return exc
-    if _is_ctx_exceeded(exc.code, exc.message):
-        return ContextWindowExceededError(exc.message, provider=exc.provider, model=exc.model,
-            endpoint=exc.endpoint, status_code=exc.status_code, error_type=exc.error_type,
-            code=exc.code, request_id=exc.request_id, retryable=exc.retryable, raw=exc.raw, response=exc.response)
-    return exc
-
-async def _retry_call(
-    f, # Zero-argument async callable to execute
-    retries:int=2, # Maximum retry attempts after the initial call
-    retry_delay:float=0.5, # Initial backoff delay in seconds, doubled per retry
-    classify=_classify_error, # Optional hook mapping `APIError` to a subclass before checking `retryable`
-):
-    "Await `f()`, retrying retryable `APIError`s with exponential backoff."
-    if retries < 0: raise ValueError(f"`retries` must be >= 0, got {retries}")
-    for n in range(retries + 1):
-        try: return await f()
-        except APIError as e:
-            e = classify(e)
-            if not e.retryable or n == retries: raise e
-            await asyncio.sleep(retry_delay * 2**n)
 
 defaults = SimpleNamespace(debug_mode=False)
 

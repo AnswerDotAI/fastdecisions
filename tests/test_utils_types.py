@@ -1,12 +1,11 @@
-import asyncio, base64, io
+import base64, io
 from collections.abc import Mapping
 import pytest
 from PIL import Image as PImg
 from fastcore.utils import UNSET, dict2obj, img_bytes
 from fastspec.spec import SpecParser
-from fasttransport.errors import APIError
 from aidialog.msg_parts import InputImage, Msg, Part, Text, Thinking, ToolResult, ToolUse
-from fastdecisions.utils import (ContextWindowExceededError, Provider, Usage, _classify_error, _retry_call,
+from fastdecisions.utils import (Provider, Usage,
     _spec_from_openapi, calc_cost, get_api_key, get_model_info, infer_api_name, load_spec, mk_provider_client,
     price_tier, resize_b64, resolve_model, split_vendor, tier_rate)
 from fastdecisions.types import (BoxCoordinates, Decision, RefusalAnswer, box, check_answers, choice, jev,
@@ -64,29 +63,6 @@ def test_provider_client_keys_specs_and_resize():
     rect_b64 = base64.b64encode(img_bytes(PImg.new('RGB', (12, 4), 'red'))).decode()
     assert PImg.open(io.BytesIO(base64.b64decode(resize_b64(rect_b64, 6)))).size == (6, 2)
     assert PImg.open(io.BytesIO(base64.b64decode(resize_b64(rect_b64, 100)))).size == (12, 4)
-
-
-def test_error_classification_and_retry():
-    e_oai = APIError("This model's maximum context length is 4097 tokens", status_code=400, code='context_length_exceeded')
-    e_gem = APIError("The input token count (300000) exceeds the maximum number of tokens allowed (262144).", status_code=400)
-    e_jev = APIError("Request exceeded max_tokens_exceeded limit", status_code=400, code='max_tokens_exceeded', response='raw-resp')
-    e_str = APIError("Invalid 'user': string_above_max_length", status_code=400)
-    for e in (e_oai, e_gem, e_jev): assert isinstance(_classify_error(e), ContextWindowExceededError)
-    assert (type(_classify_error(e_str)), _classify_error(e_jev).response) == (APIError, 'raw-resp')
-
-    async def _run():
-        attempts = 0
-        async def flaky():
-            nonlocal attempts
-            attempts += 1
-            if attempts < 2: raise APIError('rate limited', status_code=429, retryable=True)
-            return 'ok'
-        assert await _retry_call(flaky, retries=2, retry_delay=0) == 'ok'
-        assert attempts == 2
-        async def bad_req(): raise APIError('bad request', status_code=400, retryable=False)
-        with pytest.raises(APIError, match='bad request'): await _retry_call(bad_req, retries=2, retry_delay=0)
-        with pytest.raises(ValueError, match='retries'): await _retry_call(flaky, retries=-1)
-    asyncio.run(_run())
 
 
 def test_questions_and_validation():

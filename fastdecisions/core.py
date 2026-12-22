@@ -12,9 +12,10 @@ __all__ = ['vendor_doms', 'resolve_provider', 'mk_client', 'adecide', 'decide', 
 import httpx2
 from fastcore.utils import *
 from fastcore.meta import *
+from fasttransport.errors import retry_model_call
 from aidialog.msg_parts import Msg, Part
 from .utils import (Provider, providers, norm_provider_name, mk_provider_client, split_vendor,
-    resolve_model, infer_api_name, _classify_error, _retry_call, defaults, _debug_print, Usage)
+    resolve_model, infer_api_name, defaults, _debug_print, Usage)
 from .types import Decision, noul, norm_question, jev, _QUESTION_TYPES
 from .typesafe import jev_provider
 from .gemini import gemini_provider
@@ -96,8 +97,7 @@ async def adecide(
     headers = p.req_hdrs(body, headers=xtra_hdrs, **kwargs) if p.req_hdrs else (dict(xtra_hdrs) if xtra_hdrs else {})
     op = p.op_fn(cli)
     if defaults.debug_mode: _debug_print(model, p.name, body, op.base_url)
-    resp = await _retry_call(lambda: op(**body, headers_=headers, body_=xtra_body or {}),
-        retries=retries, retry_delay=retry_delay, classify=_classify_error)
+    resp = await retry_model_call(lambda: op(**body, headers_=headers, body_=xtra_body or {}), retries, retry_delay)
     return p.norm_response(resp, model=model, questions=qs)
 
 @delegates(adecide, keep=True)
