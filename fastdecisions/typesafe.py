@@ -73,9 +73,8 @@ def _req_hdrs(
     **kwargs,
 ) -> dict:
     "Compute per-request TypeSafe opt-in headers from `body` and call flags."
-    hdrs = dict(headers) if headers else {}
-    has_box = any(q.get('type') == 'box' for q in body.get('questions', {}).values())
-    if body.get('assets') or has_box: hdrs.setdefault('TypeSafe-Danger-Zone-Images', 'true')
+    hdrs = dict(headers or {})
+    if body.get('assets') or any(q['type'] == 'box' for q in body['questions'].values()): hdrs.setdefault('TypeSafe-Danger-Zone-Images', 'true')
     if long_context: hdrs.setdefault('TypeSafe-Danger-Zone-Long-Context', 'true')
     return hdrs
 

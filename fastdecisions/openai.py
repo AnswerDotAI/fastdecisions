@@ -146,12 +146,9 @@ def _mk_payload(
 ) -> dict:
     "Build an OpenAI `POST /v1/decisions` request payload from Jev-canonical inputs."
     if not questions: raise ValueError('`questions` must be a non-empty mapping')
-    body = dict(model=model, input=prep_openai_input(state, detail=detail),
-        questions=[_openai_question(k, v) for k, v in questions.items()])
-    if prompt_cache_key is not None: body['prompt_cache_key'] = prompt_cache_key
-    if prompt_cache_options is not None: body['prompt_cache_options'] = prompt_cache_options
-    if safety_identifier is not None: body['safety_identifier'] = safety_identifier
-    return body
+    opts = dict(prompt_cache_key=prompt_cache_key, prompt_cache_options=prompt_cache_options, safety_identifier=safety_identifier)
+    return dict(model=model, input=prep_openai_input(state, detail=detail),
+        questions=[_openai_question(k, v) for k, v in questions.items()], **filter_values(opts, is_not(None)))
 
 def _norm_usage(resp:dict) -> Usage:
     "Normalize OpenAI Decisions `usage` into `Usage`."

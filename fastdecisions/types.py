@@ -93,14 +93,9 @@ def norm_question(q) -> dict:
     out = dict(q)
     if t == 'noul' and out.get('criteria') is not None: out['criteria'] = _check_noul_criteria(out['criteria'])
     if t in ('choice', 'score'):
-        crit = out.get('criteria')
-        if not crit: raise ValueError(f"Question of type {t!r} requires non-empty 'criteria'")
-        if t == 'choice':
-            out['criteria'] = dict(crit) if isinstance(crit, dict) else {str(k): None for k in listify(crit)}
-            if len(out['criteria']) < 2: raise ValueError("Question of type 'choice' requires at least 2 options")
-        else:
-            out['criteria'] = dict(crit) if isinstance(crit, dict) else listify(crit)
-            if len(out['criteria']) < 2: raise ValueError("Question of type 'score' requires at least 2 levels")
+        if not (crit := out.get('criteria')): raise ValueError(f"Question of type {t!r} requires non-empty 'criteria'")
+        build = choice if t == 'choice' else score
+        out.update(build(crit))
     return out
 
 class _Answer(BasicRepr):
