@@ -152,7 +152,7 @@ def _mk_payload(
 
 def _norm_usage(resp:dict) -> Usage:
     "Normalize OpenAI Decisions `usage` into `Usage`."
-    u = obj2dict(resp.get('usage') or {})
+    u = resp.get('usage') or {}
     pt = int(u.get('input_tokens', 0) or 0)
     ct = int(u.get('output_tokens', 0) or 0)
     tt = int(u.get('total_tokens', pt + ct) or (pt + ct))
@@ -165,7 +165,6 @@ def _norm_usage(resp:dict) -> Usage:
         cached_tokens=cached, cache_creation_tokens=cwrite, reasoning_tokens=reas, raw=u)
 
 def _norm_openai_answer(a:dict, q:dict):
-    a = obj2dict(a)
     t = a.get('type')
     if t == 'predicate': return NoulAnswer(noul=a['probability'], confidence=a.get('confidence'), raw=a)
     if t == 'choice':
@@ -188,12 +187,11 @@ def _norm_response(
 ) -> Decision:
     "Convert a raw OpenAI Decisions response into a canonical `Decision`."
     d = obj2dict(resp)
-    raw_ans = d.get('answers') or []
-    names = [a.get('name') or str(i) for i, a in enumerate(raw_ans)]
-    if len(names) != len(set(names)):
-        dups = [k for k in dict.fromkeys(names) if names.count(k) > 1]
-        raise ValueError(f"Duplicate answer name(s) in OpenAI response: {dups}")
-    ans = {name: _norm_openai_answer(a, q=questions.get(name) if questions else None) for name, a in zip(names, raw_ans)}
+    ans = {}
+    for i,a in enumerate(d.get('answers') or []):
+        name = a.get('name') or str(i)
+        if name in ans: raise ValueError(f"Duplicate answer name in OpenAI response: {name!r}")
+        ans[name] = _norm_openai_answer(a, (questions or {}).get(name))
     return Decision(model=d.get('model') or model, answers=check_answers(ans, questions),
         usage=_norm_usage(d), api_name='openai', raw=d)
 
