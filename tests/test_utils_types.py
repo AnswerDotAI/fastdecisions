@@ -2,7 +2,7 @@ import base64, io
 from collections.abc import Mapping
 import pytest
 from PIL import Image as PImg
-from fastcore.utils import UNSET, dict2obj, img_bytes
+from fastcore.utils import UNSET, img_bytes
 from fastspec.spec import SpecParser
 from aidialog.msg_parts import InputImage, Msg, Part, Text, Thinking, ToolResult, ToolUse
 from fastdecisions.utils import (Provider, Usage,
@@ -38,8 +38,8 @@ def test_usage_and_pricing():
 
 
 def test_provider_client_keys_specs_and_resize():
-    sp = SpecParser.from_openapi(dict2obj(dict(openapi='3.1.0', servers=[dict(url='https://api.example.com')],
-        paths={'/v1/eval': dict(post=dict(operationId='eval_post', summary='Evaluate'))})))
+    sp = SpecParser.from_openapi(dict(openapi='3.1.0', servers=[dict(url='https://api.example.com')],
+        paths={'/v1/eval': dict(post=dict(operationId='eval_post', summary='Evaluate'))}))
     p = Provider('demo', sp, '_FD_DEMO_KEY_', 'bearer', 'eval.eval_post', lambda *a, **kw: {}, default_model='demo-1', opt_keys=('flag',))
     cli_def = mk_provider_client(p, api_key='secret')
     cli_custom = mk_provider_client(p, base_url='http://localhost:9')

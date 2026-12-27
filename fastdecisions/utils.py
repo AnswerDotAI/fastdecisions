@@ -250,6 +250,6 @@ def _spec_from_openapi(
     group_func=None, # Optional custom op grouping callable passed to `SpecParser.from_openapi`
 ) -> SpecParser:
     "Parse a raw OpenAPI dict into a `SpecParser`, renaming verbose operation IDs if given."
-    sp = SpecParser.from_openapi(dict2obj(raw_spec), group_func=group_func)
+    sp = SpecParser.from_openapi(raw_spec, group_func=group_func)
     if not rename: return sp
     return SpecParser(sp.base_url, [replace(o, name=rename.get(o.name, o.name)) for o in sp.ops])
