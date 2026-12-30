@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.5
+
+### New Features
+
+- Pool HTTP connections and prep questions once in Decider.batch, add Decision.row, return None for unknown cost, simplify markdown repr ([#5](https://github.com/AnswerDotAI/fastdecisions/issues/5))
+
+
 ## 0.0.4
 
 ### Bug Fixes
