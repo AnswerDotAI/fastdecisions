@@ -66,6 +66,7 @@ class Provider(BasicRepr):
         default_model:str=None, # Default model used when `decide()`/`adecide()` omits `model`
         opt_keys=(), # Provider-specific kwarg names accepted by `mk_payload` or `req_hdrs`
         base_url:str=None, # Default base URL; defaults to `spec.base_url`
+        prep_questions=noop, # Translate canonical questions to provider format once per batch
     ):
         opt_keys = frozenset(opt_keys)
         base_url = base_url or (spec.base_url if spec else None)
@@ -157,7 +158,7 @@ def _resize_b64(b64, max_sz):
 
 _jev_meta = dict(input_cost_per_token=4.2e-8, output_cost_per_token=0.0, max_input_tokens=65536)
 
-model_info = {**{('jev', m): _jev_meta for m in ('jev-1.14.0', 'jev-1.13.0', 'jev-latest', 'jev-preview')},
+model_info = {**{('jev', m): _jev_meta for m in ('jev-1.16.0', 'jev-1.14.0', 'jev-1.13.0', 'jev-latest', 'jev-preview')},
     ('gemini', 'gemini-decision-1'): dict(input_cost_per_token=1e-7, output_cost_per_token=0.0,
         cache_read_input_token_cost=1e-7, max_input_tokens=262144),
     ('openai', 'gpt-6-luna'): dict(input_cost_per_token=1e-7, output_cost_per_token=0.0,
@@ -215,9 +216,9 @@ def tier_rate(
 def calc_cost(
     usage:Usage, # Normalized token usage
     meta:dict, # Model pricing metadata from `get_model_info`
-) -> float:
-    "Compute USD cost from `usage` and `meta` across tiered uncached, cached, cache-write, and output rates."
-    if not usage or not meta: return 0.0
+) -> float | None:
+    "Compute USD cost from token counts and rates, or return None when the price is unknown."
+    if not usage or not meta or 'input_cost_per_token' not in meta: return None
     tier = price_tier(meta, usage.prompt_tokens)
     inp = tier_rate(meta, 'input_cost_per_token', tier)
     uncached = max(0, usage.prompt_tokens - usage.cached_tokens - usage.cache_creation_tokens)

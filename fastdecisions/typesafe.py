@@ -13,7 +13,7 @@ import base64, hashlib, httpx2
 from fastcore.utils import *
 from aidialog.msg_parts import Media, InputImage, data_url
 from .utils import Provider, Usage, load_bundled_spec, model_aliases, register_provider, _resize_b64
-from .types import Decision, check_answers, jev, lower_state, norm_answer, norm_question, score_criteria_list
+from .types import Decision, check_answers, jev, lower_state, norm_answer, score_criteria_list
 
 jev_spec = load_bundled_spec('jev')
 model_aliases.update(dict(jev=jev, jev_latest='jev-latest', jev_preview='jev-preview', jev114=jev, jev113='jev-1.13.0'))
@@ -45,24 +45,20 @@ def prep_jev_state(
         raise ValueError('`state` has no non-omitted content after lowering')
     return res, out_assets
 
-def _jev_question(q:dict) -> dict:
-    q = norm_question(q)
-    if q['type'] == 'score': q['criteria'] = score_criteria_list(q['criteria'])
-    return q
+def _prep_questions(questions):
+    return {k: dict(q, criteria=score_criteria_list(q['criteria'])) if q['type']=='score' else q for k,q in questions.items()}
 
 def _mk_payload(
     state, # String, JSON dict/list, `Msg`, `list[Msg]`, or `InputImage`
-    questions:dict, # `{name: question_dict}` mapping
+    questions:dict, # `{name: question_dict}` mapping in Jev format
     model:str=jev, # Jev model name or alias
     assets:dict=None, # Optional pre-built Jev `assets` mapping
     max_img_sz:int=1568, # Maximum long-edge pixels for lifted `InputImage` assets
     **kwargs, # Ignored provider-specific options from other adapters
 ) -> dict:
-    "Build a Jev `POST /v1/systemone` request payload from canonical inputs."
-    if not questions: raise ValueError('`questions` must be a non-empty mapping')
+    "Build a Jev `POST /v1/systemone` request payload from prepared inputs."
     st, asts = prep_jev_state(state, assets=assets, max_sz=max_img_sz)
-    qs = {k: _jev_question(v) for k, v in questions.items()}
-    body = dict(model=model, state=st, questions=qs)
+    body = dict(model=model, state=st, questions=questions)
     if asts: body['assets'] = asts
     return body
 
@@ -80,7 +76,7 @@ def _req_hdrs(
 
 def _norm_usage(resp:dict) -> Usage:
     "Normalize Jev's `{input_tokens, output_tokens}` usage dict into `Usage`."
-    u = obj2dict(resp.get('usage') or {})
+    u = resp.get('usage') or {}
     inp, out = int(u.get('input_tokens', 0) or 0), int(u.get('output_tokens', 0) or 0)
     return Usage(prompt_tokens=inp, completion_tokens=out, total_tokens=inp + out, raw=u)
 
@@ -95,5 +91,5 @@ def _norm_response(
     return Decision(model=d.get('model') or model, answers=ans, usage=_norm_usage(d), api_name='jev', raw=d)
 
 jev_provider = register_provider(Provider('jev', jev_spec, 'TYPESAFE_API_KEY', 'bearer', 'systemone.evaluate',
-    _mk_payload, req_hdrs=_req_hdrs, norm_response=_norm_response, default_model=jev,
+    _mk_payload, prep_questions=_prep_questions, req_hdrs=_req_hdrs, norm_response=_norm_response, default_model=jev,
     opt_keys=('assets', 'max_img_sz', 'long_context'), base_url='https://api.typesafe.ai'))

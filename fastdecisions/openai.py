@@ -13,7 +13,7 @@ from fastcore.utils import *
 from aidialog.msg_parts import Msg, Part, Text, Thinking, Refusal, Media, InputImage, ToolUse, ToolResult, tool_text
 from .utils import Usage, Provider, register_provider, load_bundled_spec, model_aliases
 from .types import (Decision, NoulAnswer, ChoiceAnswer, ScoreAnswer, RefusalAnswer, luna,
-    norm_question, score_criteria_list, check_answers, _Lower)
+    score_criteria_list, check_answers, _Lower)
 
 openai_spec = load_bundled_spec('openai')
 model_aliases.update(dict(luna=luna, oai_dec=luna))
@@ -116,7 +116,6 @@ def _fold_noul_criteria(instructions, criteria:dict) -> str:
     return '\n'.join(lines)
 
 def _openai_question(name:str, q:dict) -> dict:
-    q = norm_question(q)
     t = q['type']
     if t == 'box': raise NotImplementedError("OpenAI Decisions does not support 'box' questions")
     if t == 'noul':
@@ -134,9 +133,11 @@ def _openai_question(name:str, q:dict) -> dict:
     if q.get('instructions') is not None: out['instructions'] = _str_val(q['instructions'])
     return out
 
+def _prep_questions(questions): return [_openai_question(k,q) for k,q in questions.items()]
+
 def _mk_payload(
     state, # String, JSON dict/list, `Msg`, `list[Msg]`, or `InputImage`
-    questions:dict, # `{name: question_dict}` mapping (1 to 400 questions)
+    questions:list, # OpenAI questions (1 to 400 questions)
     model:str=luna, # OpenAI decision model name
     detail:str=None, # Optional OpenAI image detail level (e.g. `'low'`, `'high'`, `'auto'`)
     prompt_cache_key:str=None, # Optional prompt cache routing key
@@ -144,11 +145,9 @@ def _mk_payload(
     safety_identifier:str=None, # Optional end-user safety identifier
     **kwargs, # Ignored provider-specific options from other adapters
 ) -> dict:
-    "Build an OpenAI `POST /v1/decisions` request payload from Jev-canonical inputs."
-    if not questions: raise ValueError('`questions` must be a non-empty mapping')
+    "Build an OpenAI `POST /v1/decisions` request payload from prepared inputs."
     opts = dict(prompt_cache_key=prompt_cache_key, prompt_cache_options=prompt_cache_options, safety_identifier=safety_identifier)
-    return dict(model=model, input=prep_openai_input(state, detail=detail),
-        questions=[_openai_question(k, v) for k, v in questions.items()], **filter_values(opts, is_not(None)))
+    return dict(model=model, input=prep_openai_input(state, detail=detail), questions=questions, **filter_values(opts, is_not(None)))
 
 def _norm_usage(resp:dict) -> Usage:
     "Normalize OpenAI Decisions `usage` into `Usage`."
@@ -196,5 +195,5 @@ def _norm_response(
         usage=_norm_usage(d), api_name='openai', raw=d)
 
 openai_provider = register_provider(Provider('openai', openai_spec, 'OPENAI_API_KEY', 'bearer', 'decisions.evaluate', _mk_payload,
-    norm_response=_norm_response, default_model=luna, opt_keys=('detail', 'prompt_cache_key', 'prompt_cache_options', 'safety_identifier'),
+    prep_questions=_prep_questions, norm_response=_norm_response, default_model=luna, opt_keys=('detail', 'prompt_cache_key', 'prompt_cache_options', 'safety_identifier'),
     base_url='https://api.openai.com'))

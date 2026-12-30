@@ -73,53 +73,16 @@ def _check_opts(kwargs:dict):
     known = {k for p in providers.values() for k in p.opt_keys}
     if bad := sorted(set(kwargs) - known): raise TypeError(f"Unexpected keyword argument(s): {', '.join(bad)}")
 
-async def adecide(
-    state, # Text, JSON dict/list, `Msg`, `list[Msg]`, or `aidialog.msg_parts` media
-    questions, # `{name: question}` dict (strings = `noul`), or a single question/string (under `'answer'`)
-    model:str=None, # Model name, alias, or `'provider/model'` (defaults to `api_name`'s default model or `jev`)
-    api_name:str=None, # Explicit registered provider name overriding model inference (accepts `'typesafe'` -> `'jev'`)
-    api_key:str=None, # Explicit API key overriding environment variable
-    oauth_token:str=None, # Explicit OAuth bearer token (mutually exclusive with `api_key`)
-    base_url:str=None, # Override provider base URL (skips env keys unless credentials are passed)
-    xtra_body:dict=None, # Extra raw JSON fields merged into the request body
-    xtra_hdrs:dict=None, # Extra HTTP headers merged onto the request
-    retries:int=2, # Max retries on retryable `APIError`s
-    retry_delay:float=0.5, # Initial exponential backoff delay in seconds
-    timeout:float=60.0, # Request timeout in seconds
-    **kwargs, # Provider options (`long_context`, `resolution`, `detail`, `prompt_cache_key`, etc.)
-) -> Decision:
-    "Evaluate canonical decision `questions` against `state` using Jev, Gemini, or OpenAI."
-    _check_opts(kwargs)
-    cli, p, model = mk_client(model=model, api_name=api_name,
-        api_key=api_key, oauth_token=oauth_token, base_url=base_url, timeout=timeout)
-    qs = _norm_questions(questions)
-    body = p.mk_payload(state, qs, model=model, **kwargs)
-    headers = p.req_hdrs(body, headers=xtra_hdrs, **kwargs) if p.req_hdrs else (dict(xtra_hdrs) if xtra_hdrs else {})
-    op = p.op_fn(cli)
-    if defaults.debug_mode: _debug_print(model, p.name, body, op.base_url)
-    resp = await retry_model_call(lambda: op(**body, headers_=headers, body_=xtra_body or {}), retries, retry_delay)
-    return p.norm_response(resp, model=model, questions=qs)
-
-@delegates(adecide, keep=True)
-def decide(
-    state, # Text, JSON dict/list, `Msg`, `list[Msg]`, or `aidialog.msg_parts` media
-    questions, # `{name: question}` dict (strings = `noul`), or a single question/string
-    model:str=None, # Model name, alias, or `'provider/model'` (defaults to `api_name`'s default model or `jev`)
-    **kwargs,
-) -> Decision:
-    "Synchronous wrapper around `adecide` via `run_sync` (works in both scripts and notebooks)."
-    return run_sync(adecide(state, questions, model=model, **kwargs))
-
 class Decider:
     "Reusable decision evaluator bound to a fixed question set and model, tracking cumulative usage and cost."
     def __init__(
         self,
         questions, # `{name: question}` dict (strings = `noul`), or single question/string
         model:str=None, # Model name, alias, or `'provider/model'` (defaults to `api_name`'s default model or `jev`)
-        **kwargs, # Default kwargs forwarded to `adecide` (e.g. `resolution`, `long_context`, `prompt_cache_key`)
+        **kwargs, # Default options for calls and batches (e.g. `resolution`, `long_context`, `prompt_cache_key`)
     ):
         self.questions = _norm_questions(questions)
-        self.model = model if model is not None or kwargs.get('api_name') else jev
+        self.model = model
         self.kwargs = kwargs
         self.usage,self.cost,self.last = Usage(),0.0,None
 
@@ -128,29 +91,79 @@ class Decider:
         q_str = ', '.join(qs[:4]) + (f', ... (+{len(qs)-4})' if len(qs) > 4 else '')
         api = norm_provider_name(self.kwargs.get('api_name'))
         m = self.model or (providers[api].default_model if api in providers else api) or jev
-        return f"Decider(model={m!r}, questions=[{q_str}], cost=${self.cost:.6f})"
+        cost = 'unknown' if self.cost is None else f'${self.cost:.6f}'
+        return f"Decider(model={m!r}, questions=[{q_str}], cost={cost})"
+
+    def _prepare(
+        self,
+        api_name:str=None, # Explicit registered provider name overriding model inference
+        api_key:str=None, # Explicit API key overriding environment variable
+        oauth_token:str=None, # Optional OAuth bearer token (mutually exclusive with api_key)
+        base_url:str=None, # Override provider base URL (skips env keys unless credentials are passed)
+        xtra_body:dict=None, # Extra raw JSON fields merged into the request body
+        xtra_hdrs:dict=None, # Extra HTTP headers merged onto the request
+        retries:int=2, # Max retries on retryable API errors
+        retry_delay:float=0.5, # Initial exponential backoff delay in seconds
+        timeout:float=60.0, # Request timeout in seconds
+        **kwargs,
+    ):
+        _check_opts(kwargs)
+        cli, p, model = mk_client(self.model, api_name=api_name, api_key=api_key, oauth_token=oauth_token, base_url=base_url, timeout=timeout)
+        op = p.op_fn(cli)
+        qs = p.prep_questions(self.questions)
+
+        async def evaluate(state):
+            body = p.mk_payload(state, qs, model=model, **kwargs)
+            headers = p.req_hdrs(body, headers=xtra_hdrs, **kwargs) if p.req_hdrs else xtra_hdrs
+            if defaults.debug_mode: _debug_print(model, p.name, body, op.base_url)
+            resp = await retry_model_call(lambda: op(**body, headers_=headers or {}, body_=xtra_body or {}), retries, retry_delay)
+            dec = p.norm_response(resp, model=model, questions=self.questions)
+            self.last = dec
+            self.usage += dec.usage
+            cost = dec.cost
+            self.cost = None if cost is None or self.cost is None else self.cost + cost
+            return dec
+        return cli.transport, evaluate
 
     async def __call__(
         self,
-        state, # Text, JSON dict/list, `Msg`, `list[Msg]`, or media
-        **kwargs, # Per-call overrides merged over `self.kwargs`
+        state, # Text, JSON dict/list, Msg, list[Msg], or media
+        *args, **kwargs, # Per-call overrides
     ) -> Decision:
-        "Evaluate `self.questions` against `state`, updating cumulative `usage`, `cost`, and `last`."
-        dec = await adecide(state, self.questions, model=self.model, **(self.kwargs | kwargs))
-        self.last = dec
-        self.usage = self.usage + dec.usage
-        self.cost += dec.cost
-        return dec
+        "Evaluate the bound questions and update cumulative usage and cost."
+        _, evaluate = self._prepare(*args, **(self.kwargs | kwargs))
+        return await evaluate(state)
 
     async def batch(
         self,
         states, # Sequence of states (or a single state) to evaluate concurrently
         max_concurrency:int=8, # Maximum in-flight requests (must be >= 1)
         return_exceptions:bool=False, # Return exceptions inline instead of cancelling and raising?
-        **kwargs, # Per-batch overrides forwarded to `adecide`
+        **kwargs, # Per-batch overrides
     ) -> L:
-        "Evaluate `self.questions` across `states` concurrently, preserving input order."
+        "Share one connection pool and one prepared question set across states, preserving input order."
         items = [states] if isinstance(states, (str, bytes, dict, Msg, Part)) else listify(states)
-        fn = partial(self, **kwargs) if kwargs else self
-        return await parallel_async(fn, items, n_workers=max_concurrency,
-            cancel_on_error=not return_exceptions, return_exceptions=return_exceptions)
+        tr, evaluate = self._prepare(**(self.kwargs | kwargs))
+        async with httpx2.AsyncClient(timeout=tr.timeout, follow_redirects=tr.follow_redirects) as tr.client:
+            return await parallel_async(evaluate, items, n_workers=max_concurrency,
+                cancel_on_error=not return_exceptions, return_exceptions=return_exceptions)
+
+@delegates(Decider._prepare, keep=True)
+async def adecide(
+    state, # Text, JSON dict/list, Msg, list[Msg], or media
+    questions, # {name: question} dict, or a single question/string (under 'answer')
+    model:str=None, # Model name, alias, or 'provider/model'
+    *args, **kwargs, # Provider options
+) -> Decision:
+    "Evaluate questions against one state using Jev, Gemini, or OpenAI."
+    return await Decider(questions, model)(state, *args, **kwargs)
+
+@delegates(adecide, keep=True)
+def decide(
+    state, # Text, JSON dict/list, Msg, list[Msg], or media
+    questions, # {name: question} dict, or a single question/string
+    model:str=None, # Model name, alias, or 'provider/model'
+    **kwargs,
+) -> Decision:
+    "Synchronously evaluate questions from a script or notebook."
+    return run_sync(adecide(state, questions, model=model, **kwargs))

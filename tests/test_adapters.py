@@ -2,11 +2,12 @@ import asyncio, pytest
 from fastcore.utils import dumps, first, loads
 from fasttransport.errors import APIError
 from aidialog.msg_parts import InputAudio, InputFile, InputImage, InputVideo, Msg, Part, Text, Thinking, ToolResult, ToolUse
+from fastdecisions.core import adecide
 from fastdecisions.utils import Usage, mk_provider_client, providers
 from fastdecisions.types import BoxAnswer, Decision, NoulAnswer, RefusalAnswer, box, choice, gem_dec, jev, luna, noul, score
 from fastdecisions.typesafe import (_mk_payload as jev_payload, _norm_response as jev_norm,
     _req_hdrs, jev_provider, jev_spec, prep_jev_state)
-from fastdecisions.gemini import _mk_payload as gem_payload, _norm_response as gem_norm, gemini_provider, prep_gemini_input
+from fastdecisions.gemini import _norm_response as gem_norm, gemini_provider, prep_gemini_input
 from fastdecisions.openai import (_mk_payload as oai_payload, _norm_response as oai_norm, _openai_question,
     openai_provider, prep_openai_input)
 from conftest import TICKET, RED_RECT, SOLID_RED
@@ -40,11 +41,13 @@ def test_jev_state_payload_and_headers():
     assert prep_jev_state(img)[0] == img_key
     with pytest.raises(ValueError, match='does not support InputAudio'): prep_jev_state(InputAudio('data:audio/wav;base64,AA=='))
 
-    p_basic = jev_payload('Hello', dict(urg=score(dict(low='Can wait', high='Today'), 'Urgency?')))
+    qs = jev_provider.prep_questions(dict(urg=score(dict(low='Can wait', high='Today'), 'Urgency?')))
+    p_basic = jev_payload('Hello', qs)
     assert p_basic['questions']['urg']['criteria'] == ['low: Can wait', 'high: Today']
     assert _req_hdrs(p_basic) == {}
     assert _req_hdrs(p_basic, long_context=True) == {'TypeSafe-Danger-Zone-Long-Context': 'true'}
-    assert _req_hdrs(jev_payload('photo', dict(rect=box('Find the red rectangle.')))) == {'TypeSafe-Danger-Zone-Images': 'true'}
+    img_qs = jev_provider.prep_questions(dict(rect=box('Find the red rectangle.')))
+    assert _req_hdrs(jev_payload('photo', img_qs)) == {'TypeSafe-Danger-Zone-Images': 'true'}
     with pytest.raises(ValueError, match='missing answer'): jev_norm(dict(answers={}), model=jev, questions=dict(a=noul('A?')))
 
 
@@ -62,8 +65,8 @@ def test_jev_cached_live():
         assert isinstance(dec['billing'], NoulAnswer) and dec.cost > 0
         assert dec['billing'].confidence == pytest.approx(max(dec['billing'].noul, 1 - dec['billing'].noul))
 
-        body_img = jev_payload(RED_RECT,
-            dict(has_red=noul('Does this image contain a red rectangle?'), red_box=box('Locate the red rectangle.')), model=jev)
+        qs = dict(has_red=noul('Does this image contain a red rectangle?'), red_box=box('Locate the red rectangle.'))
+        body_img = jev_payload(RED_RECT, jev_provider.prep_questions(qs), model=jev)
         hdrs_img = _req_hdrs(body_img)
         assert hdrs_img['TypeSafe-Danger-Zone-Images'] == 'true'
         img_dec = jev_norm(await jev_provider.op_fn(cli)(**body_img, headers_=hdrs_img), model=jev, questions=body_img['questions'])
@@ -104,11 +107,11 @@ def test_gemini_input_payload_and_safety():
 
     qs_check = dict(flag=noul('Prior contact?', true='Mentions earlier ticket', false='First message'),
         team=choice(['billing', 'shipping'], 'Which team?'), urg=score(dict(low='Can wait', high='Today'), 'Urgency?'))
-    p_check = gem_payload('Hello', qs_check)
-    assert p_check['questions']['flag']['criteria'] == dict(true_description='Mentions earlier ticket', false_description='First message')
-    assert p_check['questions']['team']['criteria'] == dict(billing='', shipping='')
-    assert p_check['questions']['urg']['criteria'] == ['low: Can wait', 'high: Today']
-    with pytest.raises(NotImplementedError, match="does not support 'box'"): gem_payload('photo', dict(r=box('Find box')))
+    qs = gemini_provider.prep_questions(qs_check)
+    assert qs['flag']['criteria'] == dict(true_description='Mentions earlier ticket', false_description='First message')
+    assert qs['team']['criteria'] == dict(billing='', shipping='')
+    assert qs['urg']['criteria'] == ['low: Can wait', 'high: Today']
+    with pytest.raises(NotImplementedError, match="does not support 'box'"): gemini_provider.prep_questions(dict(r=box('Find box')))
 
     blocked = dict(answers={}, prompt_feedback=dict(block_reason='safety', block_reason_message='Blocked by safety policy'))
     with pytest.raises(APIError, match='Blocked by safety policy'): gem_norm(blocked, model=gem_dec)
@@ -121,21 +124,18 @@ def test_gemini_input_payload_and_safety():
 
 def test_gemini_cached_live():
     async def _run():
-        cli = mk_provider_client(gemini_provider)
         qs = dict(billing=noul('Is this message about billing?'),
             prior_contact=noul('Has the customer contacted support about this before?',
                 true='Mentions a prior attempt, ticket, or waiting for a reply', false='No sign of any previous contact'),
             tone=choice(dict(angry='Upset or hostile', calm='Neutral or polite', excited='Enthusiastic'), 'What is the tone of this message?'),
             urgency=score(['Can wait', 'Needs attention this week', 'Needs attention today'], 'How urgent is this message?'))
-        raw_batch = await gemini_provider.op_fn(cli)(**gem_payload(TICKET, qs))
-        batch_dec = gem_norm(raw_batch, model=gem_dec, questions=qs)
+        batch_dec = await adecide(TICKET, qs, model=gem_dec)
         assert list(batch_dec) == list(qs)
         assert (batch_dec.model, batch_dec.tone.choice) == (gem_dec, 'angry')
         assert batch_dec.billing.noul > 0.7 and batch_dec.prior_contact.noul > 0.5 and batch_dec.urgency.score > 1.0 and batch_dec.cost > 0
 
-        body_img = gem_payload(RED_RECT, dict(has_red=noul('Does this image contain a red rectangle?'),
-            color=choice(['red', 'blue', 'green'], 'What color is the rectangle?')), resolution='low')
-        img_dec = gem_norm(await gemini_provider.op_fn(cli)(**body_img), model=gem_dec)
+        img_dec = await adecide(RED_RECT, dict(has_red=noul('Does this image contain a red rectangle?'),
+            color=choice(['red', 'blue', 'green'], 'What color is the rectangle?')), model=gem_dec, resolution='low')
         assert img_dec.has_red.noul > 0.7 and 'input_tokens_by_modality' in img_dec.usage.raw and img_dec.color.choice == 'red'
     asyncio.run(_run())
 
@@ -189,11 +189,11 @@ def test_openai_payload():
         dict(label='low', description='Cosmetic'), dict(label='high', description='Blocked')]
     with pytest.raises(NotImplementedError): _openai_question('rect', box('Locate red box'))
 
-    p_oai = oai_payload('Fix this today!', dict(urgent='Urgent?'), prompt_cache_key='triage-v1',
+    questions = openai_provider.prep_questions(dict(urgent=noul('Urgent?')))
+    p_oai = oai_payload('Fix this today!', questions, prompt_cache_key='triage-v1',
         prompt_cache_options=dict(mode='implicit'), safety_identifier='user-1')
     assert (p_oai['model'], p_oai['prompt_cache_key'], p_oai['safety_identifier']) == (luna, 'triage-v1', 'user-1')
-    assert oai_payload(img, dict(red='Red?'), detail='low')['input'][0]['content'][0]['detail'] == 'low'
-    with pytest.raises(ValueError, match='non-empty'): oai_payload('hi', {})
+    assert oai_payload(img, questions, detail='low')['input'][0]['content'][0]['detail'] == 'low'
 
 
 def test_openai_normalization():
@@ -225,8 +225,7 @@ def test_openai_cached_live():
         qs_json = dict(duplicate='Does this record show a duplicate charge?',
             prior=noul('Did the customer contact support before?', true='Mentions an earlier ticket or attempt', false='First contact'),
             severity=score(dict(low='Minor inconvenience', high='Billing error needing refund'), 'How severe is this issue?'))
-        body_json = oai_payload(order_state, qs_json, model=luna, prompt_cache_key='oai-wire-v1')
-        json_dec = oai_norm(await op(**body_json), model=luna, questions=qs_json)
+        json_dec = await adecide(order_state, qs_json, model=luna, prompt_cache_key='oai-wire-v1')
         assert json_dec.duplicate.noul > 0.7 and json_dec.prior.noul > 0.7 and json_dec.severity.score > 0.5
         assert json_dec.severity.legend == {'0': 'low: Minor inconvenience', '1': 'high: Billing error needing refund'}
 
@@ -236,13 +235,10 @@ def test_openai_cached_live():
             ToolResult(id='call_1', name='refund_order', text='Full refund issued')])
         history = [Msg('user', [Text('My parcel arrived smashed.')]), m1, m2,
             Msg('assistant', [Text('I have issued a full refund to your card.')]), Msg('user', [Text('Thanks, that solves it!')])]
-        body_hist = oai_payload(history, dict(refunded='Did the assistant issue a refund via a tool call?',
+        hist_dec = await adecide(history, dict(refunded='Did the assistant issue a refund via a tool call?',
             resolved='Did the customer confirm their issue is resolved?'), model=luna)
-        hist_dec = oai_norm(await op(**body_hist), model=luna)
         assert hist_dec.refunded.noul > 0.7 and hist_dec.resolved.noul > 0.7
 
-        body_img = oai_payload(SOLID_RED, dict(is_red='Is this image mostly red?'), model=luna, detail='low')
-        assert body_img['input'][0]['content'][0]['detail'] == 'low'
-        img_dec = oai_norm(await op(**body_img), model=luna)
+        img_dec = await adecide(SOLID_RED, dict(is_red='Is this image mostly red?'), model=luna, detail='low')
         assert img_dec.is_red.noul > 0.7
     asyncio.run(_run())

@@ -44,7 +44,7 @@ for m in (jev, gem_dec, luna):
     gemini-decision-1  billing=0.99  prior=0.92  tone=angry    urgency=1.88  cost=$0.000030
     gpt-6-luna         billing=1.00  prior=1.00  tone=angry    urgency=2.00  cost=$0.000057
 
-Inspect a `Decision` bare in a notebook to render a summary table alongside collapsible raw JSON, or access answers by attribute (`r.tone.choice`) or key (`r['tone'].probabilities`):
+Display a `Decision` in a notebook for a summary. Access answers by attribute (`r.tone.choice`) or key (`r['tone'].probabilities`). Inspect `r.raw` for the full provider response.
 
 ``` python
 r
@@ -57,29 +57,19 @@ r
 | `tone` | `choice` | `angry` | 1.000 |
 | `urgency` | `score` | 2.000 | 1.000 |
 
-<details>
-<summary>Details</summary>
-
-- model: `gpt-6-luna`
-- tokens: 575 in / 0 out
-- cost: \$0.000057
-- `billing`: `NoulAnswer(noul=1.0, confidence=1.0, raw={'type': 'predicate', 'name': 'billing', 'probability': 1.0})`
-- `prior_contact`: `NoulAnswer(noul=1.0, confidence=1.0, raw={'type': 'predicate', 'name': 'prior_contact', 'probability': 1.0})`
-- `tone`: `ChoiceAnswer(choice='angry', confidence=1.0, probabilities={'angry': 1.0, 'calm': 0.0, 'excited': 0.0}, raw={'type': 'choice', 'name': 'tone', 'choice': 'angry', 'probabilities': [{'value': 'angry', 'probability': 1.0}, {'value': 'calm', 'probability': 0.0}, {'value': 'excited', 'probability': 0.0}], 'confidence': 1.0})`
-- `urgency`: `ScoreAnswer(score=2.0, confidence=1.0, probabilities={'0': 0.0, '1': 0.0, '2': 1.0}, legend={'0': 'Can wait', '1': 'Needs attention this week', '2': 'Needs attention today'}, raw={'type': 'score', 'name': 'urgency', 'score': 2.0, 'probabilities': [{'value': 0, 'label': 'Can wait', 'probability': 0.0}, {'value': 1, 'label': 'Needs attention this week', 'probability': 0.0}, {'value': 2, 'label': 'Needs attention today', 'probability': 1.0}], 'confidence': 1.0})`
-
-</details>
+Model: `gpt-6-luna`, tokens: 575 in / 0 out, cost: &#36;0.000057
 
 ## Reusable `Decider` and batching
 
-Bind a question schema and model once in a `Decider` to evaluate many items concurrently with `.batch(...)` while tracking cumulative token `usage` and USD `cost`:
+A `Decider` binds the questions and model. Each batch shares one HTTP connection pool and prepares the questions once. Results follow input order. The `Decider` accumulates token usage and cost across calls:
 
 ``` python
 triage = Decider(dict(billing='Is this about billing?', tone=choice(['angry', 'calm', 'excited'], 'Tone?')), model=jev)
 tickets = ['You double-charged my card and I want an immediate refund!',
     'Love the new dark mode, great work team!',
     'Could you explain how to export a CSV from my dashboard?']
-for t, res in zip(tickets, await triage.batch(tickets)): print(f"tone={res.tone.choice:7}  billing={res.billing.noul:.2f}  | {t}")
+results = await triage.batch(tickets)
+for t, row in zip(tickets, results.attrgot('row')): print(f"tone={row['tone']:7}  billing={row['billing']:.2f}  | {t}")
 print(f"Total: {triage.usage.prompt_tokens} input tokens, ${triage.cost:.6f}")
 ```
 
@@ -87,6 +77,10 @@ print(f"Total: {triage.usage.prompt_tokens} input tokens, ${triage.cost:.6f}")
     tone=excited  billing=0.02  | Love the new dark mode, great work team!
     tone=calm     billing=0.10  | Could you explain how to export a CSV from my dashboard?
     Total: 951 input tokens, $0.000040
+
+With pandas, use `pd.DataFrame(results.attrgot('row'))` to get one row per ticket. Each row maps question names to yes probabilities, chosen labels, expected scores or box coordinates. A refusal gives `None`. For a yes/no question, a confident “no” has a low yes probability and high confidence.
+
+`cost` is `None` when the price is unknown. A batch total is unknown if any request has an unknown cost.
 
 ## Chat history
 

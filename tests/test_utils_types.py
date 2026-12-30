@@ -32,6 +32,8 @@ def test_usage_and_pricing():
     assert price_tier(oai_meta, 300_000) == '_above_272k_tokens'
     assert tier_rate(oai_meta, 'input_cost_per_token', '_above_272k_tokens') == 2e-7
     assert calc_cost(Usage(prompt_tokens=1000), jev_meta) == pytest.approx(1000 * 4.2e-8)
+    assert calc_cost(u1, {}) is None
+    assert calc_cost(u1, dict(input_cost_per_token=0.0))==0
     assert calc_cost(Usage(prompt_tokens=1000, cached_tokens=400), gem_meta) == pytest.approx(1000 * 1e-7)
     assert calc_cost(Usage(prompt_tokens=300_000, cached_tokens=100_000, cache_creation_tokens=50_000), oai_meta) == pytest.approx(
         150_000 * 2e-7 + 100_000 * 2e-8 + 50_000 * 2.5e-7)
@@ -119,8 +121,7 @@ def test_answers_check_answers_and_decision():
     with pytest.raises(TypeError): dec['tone'] = a_noul
     with pytest.raises(AttributeError, match='no attribute'): _ = dec.missing
     assert dec.cost == pytest.approx(150 * 4.2e-8)
-    md = dec._repr_markdown_()
-    assert '::: details' in md and '<details>' not in md
+    assert dec.row==dict(billing=0.12, tone='angry', urgency=1.7, rect=a_box.box, flagged=None)
 
 
 def test_lower_state():

@@ -1,10 +1,9 @@
 import asyncio
-from unittest.mock import patch
 import pytest
 from fastcore.utils import L
 from aidialog.msg_parts import Msg, Text, Thinking
-from fastdecisions.utils import Usage, providers
-from fastdecisions.types import Decision, NoulAnswer, choice, gem_dec, jev, luna, noul, score
+from fastdecisions.utils import providers
+from fastdecisions.types import choice, gem_dec, jev, luna, noul, score
 from fastdecisions.typesafe import jev_provider
 from fastdecisions.gemini import gemini_provider
 from fastdecisions.openai import openai_provider
@@ -50,23 +49,15 @@ def test_decider_repr_and_batch_control():
 
     async def _run():
         with pytest.raises(ValueError, match='n_workers'): await Decider('ok?').batch(['a'], max_concurrency=0)
-        seen, got_kw = [], {}
-        async def _stub(st, *a, **kw):
-            seen.append(st)
-            got_kw.update(kw)
-            await asyncio.sleep(0.01)
-            if st == 'bad': raise RuntimeError('boom')
-            return Decision(model=jev, answers=dict(answer=NoulAnswer(0.9)), usage=Usage(prompt_tokens=10, total_tokens=10))
-        d = Decider('ok?', model=jev)
-        with patch('fastdecisions.core.adecide', side_effect=_stub):
-            with pytest.raises(RuntimeError, match='boom'): await d.batch(['bad', 'b', 'c'], max_concurrency=1)
-            await asyncio.sleep(0.05)
-            assert (seen, d.usage.prompt_tokens) == (['bad'], 0)
-            seen.clear()
-            res_str = await d.batch('yes', timeout=30)
-            assert (seen, len(res_str), isinstance(res_str, L), got_kw.get('timeout')) == (['yes'], 1, True, 30)
-            res_exc = await d.batch(['bad', 'ok'], max_concurrency=1, return_exceptions=True)
-            assert (isinstance(res_exc[0], RuntimeError), isinstance(res_exc[1], Decision)) == (True, True)
+        d = Decider('Is this message about billing?', model=jev)
+        hidden = Msg('assistant', [Thinking('only')])
+        with pytest.raises(ValueError, match='non-omitted'): await d.batch([hidden, TICKET], max_concurrency=1)
+        assert not d.usage.prompt_tokens
+        one = await d.batch(TICKET, timeout=30)
+        assert isinstance(one, L) and len(one)==1 and one[0].answer.noul>0.7
+        err,ok = await d.batch([hidden, TICKET], return_exceptions=True)
+        assert isinstance(err, ValueError) and ok.row==one[0].row
+        assert d.usage.prompt_tokens==2*ok.usage.prompt_tokens
     asyncio.run(_run())
 
 

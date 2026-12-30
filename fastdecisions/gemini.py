@@ -13,7 +13,7 @@ from fastcore.utils import *
 from fasttransport.errors import APIError
 from aidialog.msg_parts import Media, InputImage, InputAudio, InputVideo, InputFile, data_url, url_mime
 from .utils import Provider, Usage, load_bundled_spec, model_aliases, register_provider
-from .types import Decision, check_answers, gem_dec, lower_state, norm_answer, norm_question, score_criteria_list
+from .types import Decision, check_answers, gem_dec, lower_state, norm_answer, score_criteria_list
 
 gemini_spec = load_bundled_spec('gemini')
 model_aliases.update(dict(gemini=gem_dec, gem_dec=gem_dec))
@@ -68,7 +68,7 @@ def prep_gemini_input(
 def _as_str(v) -> str: return v if isinstance(v, str) else dumps(v)
 
 def _gemini_question(q:dict) -> dict:
-    q = norm_question(q)
+    q = q.copy()
     t = q['type']
     if t == 'box': raise NotImplementedError("Gemini Decisions does not support 'box' questions")
     if q.get('instructions') is None: raise ValueError("Gemini Decisions requires 'instructions' on every question")
@@ -83,20 +83,20 @@ def _gemini_question(q:dict) -> dict:
     elif t == 'score': q['criteria'] = [_as_str(v) for v in score_criteria_list(q['criteria'])]
     return q
 
+def _prep_questions(questions): return {k: _gemini_question(q) for k,q in questions.items()}
+
 def _mk_payload(
     state, # String, JSON dict/list, `Msg`, `list[Msg]`, or `Media`
-    questions:dict, # `{name: question_dict}` mapping
+    questions:dict, # `{name: question_dict}` mapping in Gemini format
     model:str=gem_dec, # Gemini decision model name
     resolution:str=None, # Optional `MediaResolution` for visual/document inputs
     **kwargs, # Ignored options belonging to other providers
 ) -> dict:
-    "Build a Gemini `POST /v1beta/decisions` request payload from canonical inputs."
-    if not questions: raise ValueError('`questions` must be a non-empty mapping')
-    return dict(model=model, input=prep_gemini_input(state, resolution=resolution),
-        questions={k: _gemini_question(v) for k, v in questions.items()})
+    "Build a Gemini `POST /v1beta/decisions` request payload from prepared inputs."
+    return dict(model=model, input=prep_gemini_input(state, resolution=resolution), questions=questions)
 
 def _norm_usage(resp:dict) -> Usage:
-    u = obj2dict(resp.get('usage') or {})
+    u = resp.get('usage') or {}
     inp, out = int(u.get('total_input_tokens', 0) or 0), int(u.get('total_output_tokens', 0) or 0)
     tot, cached, thought = int(u.get('total_tokens', inp + out) or (inp + out)), int(u.get('total_cached_tokens', 0) or 0), int(u.get('total_thought_tokens', 0) or 0)
     return Usage(prompt_tokens=inp, completion_tokens=out, total_tokens=tot, cached_tokens=cached, reasoning_tokens=thought, raw=u)
@@ -117,4 +117,4 @@ def _norm_response(
     return Decision(model=d.get('model') or model or gem_dec, answers=ans, usage=_norm_usage(d), api_name='gemini', raw=d)
 
 gemini_provider = register_provider(Provider('gemini', gemini_spec, 'GEMINI_API_KEY', 'x-goog-api-key',
-    'decisions.evaluate', _mk_payload, norm_response=_norm_response, default_model=gem_dec, opt_keys=('resolution',)))
+    'decisions.evaluate', _mk_payload, prep_questions=_prep_questions, norm_response=_norm_response, default_model=gem_dec, opt_keys=('resolution',)))

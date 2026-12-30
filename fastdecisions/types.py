@@ -191,7 +191,6 @@ _answer_types = dict(noul=lambda d: NoulAnswer(noul=d['noul'], confidence=d.get(
 
 def norm_answer(d:dict):
     "Parse a canonical Jev-shaped answer dictionary into its typed answer object."
-    d = obj2dict(d)
     t = d.get('type')
     if t not in _answer_types: raise ValueError(f"Unknown answer type {t!r}")
     return _answer_types[t](d)
@@ -206,15 +205,11 @@ def check_answers(
     if missing: raise ValueError(f"Provider response missing answer(s) for question(s): {missing}")
     return {**{k: answers[k] for k in questions}, **{k: v for k, v in answers.items() if k not in questions}}
 
-def _ans_summary(a):
-    if isinstance(a, NoulAnswer): return f'{a.noul:.3f}', f'{a.confidence:.3f}'
-    if isinstance(a, ChoiceAnswer): return f'`{a.choice}`', f'{a.confidence:.3f}'
-    if isinstance(a, ScoreAnswer): return f'{a.score:.3f}', f'{a.confidence:.3f}'
-    if isinstance(a, BoxAnswer):
-        b = a.box
-        return f'({b.top:.2f}, {b.left:.2f}, {b.bottom:.2f}, {b.right:.2f})', (f'{a.confidence:.3f}' if a.confidence is not None else '-')
-    if isinstance(a, RefusalAnswer): return 'refused', '-'
-    return str(a), '-'
+def _display_value(v):
+    if v is None: return 'refused'
+    if isinstance(v, str): return f'`{v}`'
+    if isinstance(v, BoxCoordinates): return f'({v.top:.2f}, {v.left:.2f}, {v.bottom:.2f}, {v.right:.2f})'
+    return f'{v:.3f}'
 
 class Decision(Mapping, BasicRepr):
     "Read-only mapping of normalized decision answers alongside model, usage, and raw metadata."
@@ -242,20 +237,26 @@ class Decision(Mapping, BasicRepr):
     def __dir__(self): return custom_dir(self, list(self.answers))
 
     @property
-    def cost(self) -> float:
-        "Estimated USD cost using `usage`, `get_model_info`, and `calc_cost`."
+    def row(self) -> dict:
+        "Map question names to yes probabilities, chosen labels, expected scores, boxes or `None` for refusals."
+        return {k:getattr(a, a.type, None) for k,a in self.answers.items()}
+
+    @property
+    def cost(self) -> float | None:
+        "Reported or estimated USD cost, or None when the price is unknown."
         if self.usage and 'cost' in self.usage.raw: return self.usage.raw['cost']
         return calc_cost(self.usage, get_model_info(self.model, self.api_name))
 
     def _repr_markdown_(self):
         rows = ['| Question | Type | Value | Confidence |', '|---|---|---|---|']
-        for k, a in self.answers.items():
-            val, conf = _ans_summary(a)
-            rows.append(f'| `{k}` | `{getattr(a, "type", type(a).__name__)}` | {val} | {conf} |')
-        meta_bits = [f'model: `{self.model}`', f'tokens: {self.usage.prompt_tokens} in / {self.usage.completion_tokens} out']
-        if self.cost: meta_bits.append(f'cost: &#36;{self.cost:.6f}')
-        det = '\n'.join(f'- `{k}`: `{v}`' for k, v in self.answers.items())
-        return '\n'.join(rows) + '\n\n::: details\n\n- ' + '\n- '.join(meta_bits) + f'\n{det}\n\n:::'
+        for k,v in self.row.items():
+            a = self[k]
+            conf = '-' if getattr(a, 'confidence', None) is None else f'{a.confidence:.3f}'
+            rows.append(f'| `{k}` | `{a.type}` | {_display_value(v)} | {conf} |')
+        cost = self.cost
+        price = 'unknown' if cost is None else f'&#36;{cost:.6f}'
+        rows += ['', f'Model: `{self.model}`, tokens: {self.usage.prompt_tokens} in / {self.usage.completion_tokens} out, cost: {price}']
+        return '\n'.join(rows)
 
 class _Lower:
     def __init__(self, drop_server_tools): self.dropped = set() if drop_server_tools else None
