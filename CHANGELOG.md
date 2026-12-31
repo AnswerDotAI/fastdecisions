@@ -2,6 +2,13 @@
 
 <!-- do not remove -->
 
+## 0.0.6
+
+### Bug Fixes
+
+- Fix Decider.batch with Fastcore 2.3.48 ([#6](https://github.com/AnswerDotAI/fastdecisions/pull/6)), thanks to [@jph00](https://github.com/jph00)
+
+
 ## 0.0.5
 
 ### New Features
