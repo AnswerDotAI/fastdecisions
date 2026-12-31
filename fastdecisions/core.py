@@ -145,8 +145,7 @@ class Decider:
         items = [states] if isinstance(states, (str, bytes, dict, Msg, Part)) else listify(states)
         tr, evaluate = self._prepare(**(self.kwargs | kwargs))
         async with httpx2.AsyncClient(timeout=tr.timeout, follow_redirects=tr.follow_redirects) as tr.client:
-            return await parallel_async(evaluate, items, n_workers=max_concurrency,
-                cancel_on_error=not return_exceptions, return_exceptions=return_exceptions)
+            return await parallel_async(evaluate, items, n_workers=max_concurrency, return_exceptions=return_exceptions)
 
 @delegates(Decider._prepare, keep=True)
 async def adecide(
